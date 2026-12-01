@@ -1,0 +1,1 @@
+# MIRA Wallpapers ProGuard rules
