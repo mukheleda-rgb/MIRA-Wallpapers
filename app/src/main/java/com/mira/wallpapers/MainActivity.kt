@@ -279,6 +279,7 @@ private fun DiscoverScreen(
             }
         }
     }
+    val appContext = androidx.compose.ui.platform.LocalContext.current
     selected?.let { item ->
         AlertDialog(
             onDismissRequest = { selected = null },
@@ -297,7 +298,7 @@ private fun DiscoverScreen(
                                 android.graphics.BitmapFactory.decodeStream(java.net.URL(item.imageUrl).openStream())
                             }
                             if (bitmap != null) {
-                                WallpaperManager.getInstance(androidx.compose.ui.platform.LocalContext.current).setBitmap(bitmap)
+                                WallpaperManager.getInstance(appContext).setBitmap(bitmap)
                             }
                         } catch (_: Exception) { }
                         selected = null
