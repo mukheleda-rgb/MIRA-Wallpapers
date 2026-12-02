@@ -1070,7 +1070,7 @@ private fun DiscoverScreen(
                 Spacer(Modifier.height(10.dp))
                 Text("أنواع الخلفيات", color = secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf(
+                    (listOf("الكل" to "wallpaper") + listOf(
                         "Sci-Fi" to "science fiction concept art",
                         "أنمي" to "anime illustration wallpaper",
                         "Abstract" to "abstract digital art",
@@ -1080,9 +1080,9 @@ private fun DiscoverScreen(
                         "Cyberpunk" to "cyberpunk city art",
                         "فانتازيا" to "fantasy illustration",
                         "طبيعة سينمائية" to "cinematic edited nature photography"
-                    ).forEach { (label, query) ->
-                        FilterChip(selected = search.equals(query, ignoreCase = true), onClick = { onSearch(query) },
-                            label = { Text(label, fontSize = 10.sp) })
+                    )).forEach { (label, query) ->
+                        FilterChip(selected = if (label == "الكل") search.isBlank() || search == "wallpaper" else search.equals(query, ignoreCase = true),
+                            onClick = { onSearch(query) }, label = { Text(label, fontSize = 10.sp) })
                     }
                 }
                 Spacer(Modifier.height(10.dp))
