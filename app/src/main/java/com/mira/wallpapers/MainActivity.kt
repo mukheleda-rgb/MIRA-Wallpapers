@@ -173,8 +173,14 @@ internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: 
 private fun org.json.JSONObject.safeString(key: String): String =
     if (isNull(key)) "" else optString(key).takeUnless { it == "null" }.orEmpty()
 
-private fun secureImageUrl(value: String): String =
-    if (value.startsWith("http://", ignoreCase = true)) "https://" + value.removePrefix("http://") else value
+private fun secureImageUrl(value: String): String {
+    val clean = value.trim()
+    return when {
+        clean.startsWith("//") -> "https:$clean"
+        clean.startsWith("http://", ignoreCase = true) -> "https://" + clean.substringAfter("://")
+        else -> clean
+    }
+}
 
 internal object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> = searchDetailed(query, source, 0).items
