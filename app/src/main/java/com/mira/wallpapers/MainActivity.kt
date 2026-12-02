@@ -9,6 +9,10 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.LinearGradient
+import android.graphics.Path
+import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.os.Build
@@ -335,6 +339,141 @@ private suspend fun generateAndSaveAiWallpaper(context: Context, prompt: String,
         } finally { connection.disconnect() }
     }
 
+private suspend fun generateOfflineWallpaper(
+    context: Context, style: String, ratio: String, variation: Int
+): Uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val width = when (ratio) { "مربع 1:1" -> 1080; "أفقي 16:9" -> 1920; else -> 1080 }
+    val height = when (ratio) { "مربع 1:1" -> 1080; "أفقي 16:9" -> 1080; else -> 1920 }
+    val random = java.util.Random(variation.toLong())
+    val palettes = when (style) {
+        "المحيط" -> listOf(intArrayOf(0xFF061A2B.toInt(), 0xFF087E8B.toInt(), 0xFF8EDCE6.toInt()))
+        "غروب" -> listOf(intArrayOf(0xFF241044.toInt(), 0xFFB13E65.toInt(), 0xFFFFB36B.toInt()))
+        "زمردي" -> listOf(intArrayOf(0xFF071F1A.toInt(), 0xFF146B55.toInt(), 0xFF9BCB8D.toInt()))
+        "ذهبي فاخر" -> listOf(intArrayOf(0xFF090909.toInt(), 0xFF47351D.toInt(), 0xFFD5B46A.toInt()))
+        "نيون" -> listOf(intArrayOf(0xFF09051E.toInt(), 0xFF3C1768.toInt(), 0xFF00C9C8.toInt()))
+        "وردي" -> listOf(intArrayOf(0xFF32152D.toInt(), 0xFFB85F83.toInt(), 0xFFFFD2C7.toInt()))
+        "جبال" -> listOf(intArrayOf(0xFF101D35.toInt(), 0xFF426B87.toInt(), 0xFFD2C9B7.toInt()))
+        else -> listOf(intArrayOf(0xFF101827.toInt(), 0xFF354D70.toInt(), 0xFFB5A6D8.toInt()))
+    }.first()
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    paint.shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), palettes, null, Shader.TileMode.CLAMP)
+    canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+    paint.shader = null
+
+    // Soft atmospheric glow
+    repeat(5) {
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = palettes[2]
+            alpha = 18
+            maskFilter = android.graphics.BlurMaskFilter((width * (0.05f + random.nextFloat() * 0.08f)), android.graphics.BlurMaskFilter.Blur.NORMAL)
+        }
+        val x = random.nextFloat() * width
+        val y = random.nextFloat() * height
+        canvas.drawCircle(x, y, width * (0.12f + random.nextFloat() * 0.18f), glow)
+        glow.maskFilter = null
+    }
+
+    when (style) {
+        "جبال", "المحيط", "غروب" -> {
+            // Sun / moon
+            val sunPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palettes[2]; alpha = 210 }
+            val sunX = width * (0.25f + random.nextFloat() * 0.5f)
+            val sunY = height * (0.28f + random.nextFloat() * 0.18f)
+            canvas.drawCircle(sunX, sunY, width * 0.12f, sunPaint)
+            // Layered mountain / wave silhouettes
+            repeat(4) { layer ->
+                val path = Path()
+                val baseY = height * (0.62f + layer * 0.09f)
+                path.moveTo(0f, height.toFloat())
+                path.lineTo(0f, baseY)
+                var x = 0f
+                while (x <= width) {
+                    val peak = baseY - random.nextFloat() * height * (0.08f + layer * 0.025f)
+                    path.lineTo(x, peak)
+                    x += width / 5f
+                }
+                path.lineTo(width.toFloat(), height.toFloat())
+                path.close()
+                paint.color = palettes[(layer + 1).coerceAtMost(2)]
+                paint.alpha = 95 + layer * 45
+                canvas.drawPath(path, paint)
+            }
+        }
+        else -> {
+            // Abstract layered geometry and flowing ribbons
+            repeat(9) { i ->
+                val path = Path()
+                val y = height * (0.12f + i * 0.095f)
+                path.moveTo(-width * 0.1f, y)
+                path.cubicTo(width * 0.25f, y - height * 0.12f, width * 0.65f, y + height * 0.14f, width * 1.1f, y - height * 0.02f)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = width * (0.004f + random.nextFloat() * 0.012f)
+                paint.color = palettes[(i % 3)]
+                paint.alpha = 35 + random.nextInt(65)
+                canvas.drawPath(path, paint)
+            }
+            repeat(7) {
+                val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = palettes[random.nextInt(3)]
+                    alpha = 45 + random.nextInt(75)
+                    style = Paint.Style.STROKE
+                    strokeWidth = width * 0.008f
+                }
+                val radius = width * (0.07f + random.nextFloat() * 0.18f)
+                val x = random.nextFloat() * width
+                val y = random.nextFloat() * height
+                canvas.drawCircle(x, y, radius, shapePaint)
+            }
+            paint.style = Paint.Style.FILL
+        }
+    }
+
+    // Fine stars / dust
+    repeat(if (style == "نيون" || style == "خيال علمي") 260 else 130) {
+        paint.color = AndroidColor.WHITE
+        paint.alpha = 45 + random.nextInt(170)
+        val radius = 1f + random.nextFloat() * (width * 0.0022f)
+        canvas.drawCircle(random.nextFloat() * width, random.nextFloat() * height, radius, paint)
+    }
+    paint.alpha = 255
+    paint.shader = null
+    val filename = "MIRA_OFFLINE_" + System.currentTimeMillis() + ".jpg"
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MIRA Wallpapers/Created")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+    }
+    val uri = if (Build.VERSION.SDK_INT >= 29) {
+        context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw java.io.IOException("تعذر إنشاء ملف الصورة")
+    } else {
+        val folder = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MIRA Wallpapers/Created").apply { mkdirs() }
+        Uri.fromFile(java.io.File(folder, filename))
+    }
+    try {
+        val output = if (Build.VERSION.SDK_INT >= 29) context.contentResolver.openOutputStream(uri)
+            else java.io.FileOutputStream(java.io.File(uri.path!!))
+        output?.use { stream ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)) throw java.io.IOException("تعذر ضغط الصورة")
+        } ?: throw java.io.IOException("تعذر فتح ملف الصورة")
+        if (Build.VERSION.SDK_INT >= 29) {
+            val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+            context.contentResolver.update(uri, ready, null, null)
+        }
+        uri
+    } catch (e: Exception) {
+        if (Build.VERSION.SDK_INT >= 29) context.contentResolver.delete(uri, null, null)
+        throw e
+    } finally {
+        bitmap.recycle()
+    }
+}
+
 @Composable
 private fun AiWallpaperGeneratorScreen(
     apiKey: String, onApiKeyChange: (String) -> Unit,
@@ -342,67 +481,62 @@ private fun AiWallpaperGeneratorScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var prompt by remember { mutableStateOf("") }
-    var style by remember { mutableStateOf("واقعي سينمائي") }
+    var style by remember { mutableStateOf("تجريدي") }
     var ratio by remember { mutableStateOf("عمودي 9:16") }
-    var model by remember { mutableStateOf("tongyi-mai/z-image-turbo") }
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<Uri?>(null) }
     var error by remember { mutableStateOf("") }
-    var styleMenu by remember { mutableStateOf(false) }
-    var modelMenu by remember { mutableStateOf(false) }
-    val styles = listOf("واقعي سينمائي", "طبيعة", "خيال علمي", "فن رقمي", "ثلاثي الأبعاد", "بسيط وأنيق", "أنمي")
+    var variation by remember { mutableIntStateOf((System.currentTimeMillis() % 100000).toInt()) }
+    val styles = listOf("تجريدي", "جبال", "المحيط", "غروب", "زمردي", "ذهبي فاخر", "نيون", "وردي")
     Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("أنشئ خلفيتك بالذكاء الاصطناعي", color = text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-        Text("اكتب وصف الصورة واختر النمط والأبعاد، وسيتم حفظ النتيجة في صور الهاتف.", color = secondary, fontSize = 12.sp)
-        OutlinedTextField(apiKey, onApiKeyChange, Modifier.fillMaxWidth(), label = { Text("مفتاح Pollinations API") },
-            placeholder = { Text("أدخل مفتاحك sk_...") }, visualTransformation = PasswordVisualTransformation(),
-            singleLine = true, supportingText = { Text("يبقى في ذاكرة التطبيق فقط ولا يُحفظ في المستودع.") })
-        OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("وصف الخلفية") },
-            placeholder = { Text("مثال: سيارة رياضية سوداء تحت المطر في مدينة مستقبلية...") }, minLines = 3, maxLines = 5)
-        Box {
-            OutlinedButton(onClick = { styleMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("النمط: " + style) }
-            DropdownMenu(styleMenu, { styleMenu = false }) {
-                styles.forEach { s -> DropdownMenuItem(text = { Text(s) }, onClick = { style = s; styleMenu = false }) }
+        Text("مولّد الخلفيات المحلي", color = text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text("أنشئ خلفيات فنية مباشرة على هاتفك دون إنترنت أو API أو خدمات ذكاء اصطناعي.", color = secondary, fontSize = 12.sp)
+        Surface(color = accent.copy(alpha = .12f), shape = RoundedCornerShape(14.dp)) {
+            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.OfflineBolt, null, tint = accent)
+                Spacer(Modifier.width(8.dp))
+                Text("يعمل بالكامل دون اتصال • لا يحتاج مفتاحاً أو حساباً", color = text, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
-        Text("أبعاد الصورة", color = text, fontWeight = FontWeight.SemiBold)
+        Text("اختر التصميم", color = text, fontWeight = FontWeight.SemiBold)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            styles.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { item ->
+                        FilterChip(selected = style == item, onClick = { style = item }, label = { Text(item) }, modifier = Modifier.weight(1f))
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        Text("أبعاد الخلفية", color = text, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("عمودي 9:16", "مربع 1:1", "أفقي 16:9").forEach { r ->
                 FilterChip(selected = ratio == r, onClick = { ratio = r }, label = { Text(r, fontSize = 10.sp) })
             }
         }
-        Box {
-            OutlinedButton(onClick = { modelMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (model.contains("z-image")) "النموذج: Z-Image Turbo (سريع)" else "النموذج: FLUX Schnell")
-            }
-            DropdownMenu(modelMenu, { modelMenu = false }) {
-                DropdownMenuItem(text = { Text("Z-Image Turbo • سريع") }, onClick = { model = "tongyi-mai/z-image-turbo"; modelMenu = false })
-                DropdownMenuItem(text = { Text("FLUX Schnell • إبداعي") }, onClick = { model = "black-forest-labs/flux.1-schnell"; modelMenu = false })
-            }
+        OutlinedButton(onClick = { variation = (System.nanoTime() % Int.MAX_VALUE).toInt(); result = null }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Rounded.Shuffle, null); Spacer(Modifier.width(8.dp)); Text("تغيير التكوين العشوائي")
         }
         Button(onClick = {
-            if (prompt.isBlank()) { error = "اكتب وصفاً للصورة أولاً"; return@Button }
-            if (apiKey.isBlank()) { error = "أدخل مفتاح Pollinations API أولاً"; return@Button }
-            busy = true; error = ""; result = null
+            busy = true
+            error = ""
             scope.launch {
                 try {
-                    val dimensions = when (ratio) { "مربع 1:1" -> 1024 to 1024; "أفقي 16:9" -> 1536 to 864; else -> 864 to 1536 }
-                    val fullPrompt = prompt.trim() + ", " + style + " style, premium smartphone wallpaper, high detail, no text, no watermark"
-                    result = generateAndSaveAiWallpaper(context, fullPrompt, model, dimensions.first, dimensions.second, apiKey)
-                    Toast.makeText(context, "تم إنشاء الصورة وحفظها في Pictures/MIRA Wallpapers/AI", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) { error = e.message ?: "حدث خطأ أثناء التوليد" }
+                    result = generateOfflineWallpaper(context, style, ratio, variation)
+                    Toast.makeText(context, "تم إنشاء الخلفية وحفظها في صور الهاتف", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) { error = e.message ?: "تعذر إنشاء الخلفية" }
                 finally { busy = false }
             }
         }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("جارٍ إنشاء الخلفية...") }
-            else { Icon(Icons.Rounded.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("إنشاء الخلفية") }
+            else { Icon(Icons.Rounded.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("إنشاء خلفية دون إنترنت") }
         }
-        if (busy) Text("قد يستغرق التوليد بعض الوقت حسب النموذج والاتصال.", color = secondary, fontSize = 11.sp)
+        if (busy) Text("يتم رسم الخلفية وحفظها محلياً على الجهاز.", color = secondary, fontSize = 11.sp)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
         result?.let { uri ->
-            Text("الخلفية الناتجة", color = text, fontWeight = FontWeight.Bold)
-            AsyncImage(uri, "الخلفية المولدة", Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Fit)
+            Text("معاينة الخلفية", color = text, fontWeight = FontWeight.Bold)
+            AsyncImage(uri, "الخلفية المنشأة محلياً", Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Fit)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     try { context.contentResolver.openInputStream(uri)?.use { WallpaperManager.getInstance(context).setStream(it) }; Toast.makeText(context, "تم تعيين الخلفية", Toast.LENGTH_SHORT).show() }
@@ -418,10 +552,11 @@ private fun AiWallpaperGeneratorScreen(
             }
         }
         Surface(color = surface.copy(alpha = .75f), shape = RoundedCornerShape(14.dp)) {
-            Text("الخدمة: Pollinations AI. تتطلب إنترنت ومفتاح API. قد تُطبق حدود استخدام أو تكلفة بحسب حسابك والنموذج.", color = secondary, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+            Text("ملاحظة: هذا مولّد رسومي محلي يعتمد على التدرجات والأشكال والمناظر التجريدية، وليس مولّداً يفهم الأوصاف النصية مثل نماذج الذكاء الاصطناعي.", color = secondary, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
         }
     }
 }
+
 
 @Composable
 private fun MiraApp(activity: MainActivity) {
