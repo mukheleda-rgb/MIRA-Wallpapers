@@ -6,6 +6,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +24,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalTextStyle
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -60,6 +70,20 @@ private val miraThemes = listOf(
     MiraTheme("Arctic", Color(0xFF9DEBFA), Color(0xFF54BFD5), Color(0xFF08171C), Color(0xFFF0FAFC), Color(0xFF172B31), Color(0xFFFFFFFF)),
     MiraTheme("Neon", Color(0xFF71F7FF), Color(0xFFB56BFF), Color(0xFF080A14), Color(0xFFF4F3FC), Color(0xFF17182B), Color(0xFFFFFFFF))
 )
+
+private val LocalCardAlpha = compositionLocalOf { 0.92f }
+
+@Composable
+private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("MIRA Wallpapers", fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                brush = Brush.horizontalGradient(listOf(accent, accent2, accent)),
+                shadow = Shadow(color = accent.copy(alpha = .55f), blurRadius = 18f)
+            ))
+        Text("by MOKHALAD", color = accent.copy(alpha = .88f), fontSize = 9.sp, letterSpacing = 2.2.sp)
+    }
+}
 
 private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String)
 
@@ -135,6 +159,20 @@ private fun MiraApp(activity: MainActivity) {
     var source by remember { mutableStateOf("Wikimedia") }
     var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
     var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
+    var cardAlpha by remember { mutableFloatStateOf(prefs.getFloat("card_alpha", .88f)) }
+    var fontChoice by remember { mutableStateOf(prefs.getString("font_choice", "sans") ?: "sans") }
+    var backgroundTab by remember { mutableIntStateOf(0) }
+    val tabBackgrounds = remember { mutableStateMapOf<Int, String>().apply {
+        for (i in 0..3) prefs.getString("tab_bg_$i", null)?.let { put(i, it) }
+    } }
+    var pendingBackgroundTab by remember { mutableIntStateOf(0) }
+    val backgroundPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            try { activity.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+            tabBackgrounds[pendingBackgroundTab] = uri.toString()
+            prefs.edit().putString("tab_bg_${pendingBackgroundTab}", uri.toString()).apply()
+        }
+    }
     val theme = miraThemes[themeIndex]
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
     val dark = when (appearance) { "dark" -> true; "light" -> false; else -> systemDark }
@@ -148,7 +186,8 @@ private fun MiraApp(activity: MainActivity) {
 
     LaunchedEffect(themeIndex, appearance, dim, blur) {
         prefs.edit().putInt("theme_index", themeIndex).putString("appearance", appearance)
-            .putFloat("background_dim", dim).putFloat("background_blur", blur).apply()
+            .putFloat("background_dim", dim).putFloat("background_blur", blur)
+            .putFloat("card_alpha", cardAlpha).putString("font_choice", fontChoice).apply()
     }
 
     BackHandler {
@@ -186,14 +225,31 @@ private fun MiraApp(activity: MainActivity) {
                 }
             }
         ) { padding ->
-            when (selectedTab) {
-                0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent, Modifier.padding(padding))
-                1 -> CategoriesScreen(theme, surface, text, secondaryText, accent, Modifier.padding(padding)) { term ->
-                    search = term
-                    if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
+            val fontFamily = when (fontChoice) { "serif" -> FontFamily.Serif; "mono" -> FontFamily.Monospace; else -> FontFamily.SansSerif }
+            CompositionLocalProvider(LocalCardAlpha provides cardAlpha, LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = fontFamily)) {
+                Box(Modifier.fillMaxSize().padding(padding)) {
+                    tabBackgrounds[selectedTab]?.let { uri ->
+                        AsyncImage(model = uri, contentDescription = null, modifier = Modifier.fillMaxSize().blur(blur.dp), contentScale = ContentScale.Crop)
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim.coerceIn(0f, 1f))))
+                    }
+                    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
+                        MiraBrandHeader(accent, theme.accent2, text)
+                        when (selectedTab) {
+                            0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            1 -> CategoriesScreen(theme, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth()) { term ->
+                                search = term
+                                if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
+                            }
+                            2 -> EmptyScreen(Icons.Rounded.FavoriteBorder, "مفضلتك تنتظرك", "ستظهر هنا الخلفيات التي تحفظها", text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
+                                dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
+                                fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
+                                { tab -> pendingBackgroundTab = tab; backgroundPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                { tab -> tabBackgrounds.remove(tab); prefs.edit().remove("tab_bg_$tab").apply() },
+                                surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                        }
+                    }
                 }
-                2 -> EmptyScreen(Icons.Rounded.FavoriteBorder, "مفضلتك تنتظرك", "ستظهر هنا الخلفيات التي تحفظها", text, secondaryText, accent, Modifier.padding(padding))
-                else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it }, dim, { dim = it }, blur, { blur = it }, surface, text, secondaryText, accent, Modifier.padding(padding))
             }
         }
 
@@ -228,15 +284,8 @@ private fun DiscoverScreen(
         loading = false
     }
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Spacer(Modifier.height(18.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("MIRA", color = text, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                Text("WALLPAPERS  •  YOUR SCREEN, YOUR STYLE", color = accent, fontSize = 9.sp, letterSpacing = 1.sp)
-            }
-            Icon(Icons.Rounded.AutoAwesome, null, tint = accent, modifier = Modifier.size(28.dp))
-        }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Text("خلفيات حقيقية من مكتبات الصور المجانية", color = secondary, fontSize = 12.sp)
         Spacer(Modifier.height(14.dp))
@@ -271,7 +320,7 @@ private fun DiscoverScreen(
         } else {
             LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(images, key = { it.id + it.source }) { item ->
-                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface).clickable { selected = item }) {
+                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current)).clickable { selected = item }) {
                         AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(210.dp), contentScale = ContentScale.Crop)
                         Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
                     }
@@ -356,6 +405,8 @@ private fun EmptyScreen(icon: androidx.compose.ui.graphics.vector.ImageVector, t
 private fun SettingsScreen(
     themeIndex: Int, onTheme: (Int) -> Unit, appearance: String, onAppearance: (String) -> Unit,
     dim: Float, onDim: (Float) -> Unit, blur: Float, onBlur: (Float) -> Unit,
+    cardAlpha: Float, onCardAlpha: (Float) -> Unit, fontChoice: String, onFontChoice: (String) -> Unit,
+    backgroundTab: Int, onBackgroundTab: (Int) -> Unit, onPickBackground: (Int) -> Unit, onRemoveBackground: (Int) -> Unit,
     surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
 ) {
     Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
@@ -395,11 +446,29 @@ private fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(18.dp))
-        Text("مظهر الخلفية", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        Text("مستوى التعتيم: ${(dim * 100).toInt()}%", color = secondary, fontSize = 12.sp)
-        Slider(value = dim, onValueChange = onDim, valueRange = .3f..1f)
-        Text("مستوى التمويه: ${blur.toInt()}", color = secondary, fontSize = 12.sp)
+        Text("خلفية مستقلة لكل تبويب", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("اختر التبويب ثم حدد صورة من جهازك", color = secondary, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("اكتشف", "التصنيفات", "المفضلة", "الإعدادات").forEachIndexed { index, label ->
+                FilterChip(selected = backgroundTab == index, onClick = { onBackgroundTab(index) }, label = { Text(label, fontSize = 10.sp) })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { onPickBackground(backgroundTab) }) { Icon(Icons.Rounded.Image, null); Spacer(Modifier.width(6.dp)); Text("اختيار صورة") }
+            TextButton(onClick = { onRemoveBackground(backgroundTab) }) { Text("إزالة الخلفية") }
+        }
+        Text("تعتيم الخلفية: ${(dim * 100).toInt()}%", color = secondary, fontSize = 12.sp)
+        Slider(value = dim, onValueChange = onDim, valueRange = 0f..1f)
+        Text("تمويه الخلفية: ${blur.toInt()}", color = secondary, fontSize = 12.sp)
         Slider(value = blur, onValueChange = onBlur, valueRange = 0f..24f)
+        Text("شفافية البطاقات: ${(cardAlpha * 100).toInt()}%", color = secondary, fontSize = 12.sp)
+        Slider(value = cardAlpha, onValueChange = onCardAlpha, valueRange = .25f..1f)
+        Text("نوع الخط", color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("sans" to "حديث", "serif" to "كلاسيكي", "mono" to "تقني").forEach { (key, label) ->
+                FilterChip(selected = fontChoice == key, onClick = { onFontChoice(key) }, label = { Text(label) })
+            }
+        }
         Spacer(Modifier.height(18.dp))
         Text("مصادر الصور المتاحة حالياً", color = text, fontWeight = FontWeight.Bold)
         Text("Wikimedia Commons وNASA Images API — دون تسجيل دخول أو مفتاح API.", color = secondary, fontSize = 12.sp)
