@@ -187,7 +187,7 @@ internal object WallpaperRepository {
                 "عمارة" -> "architecture"; "حيوانات" -> "wildlife"; "غروب" -> "sunset";
                 "جبال" -> "mountains"; "زهور" -> "flowers"; "مدينة" -> "city"; else -> term
             }
-            val providers = listOf(
+            val providers: List<Pair<String, suspend () -> List<WallpaperItem>>> = listOf(
                 "Wikimedia" to { searchCommons(term) },
                 "NASA" to { searchNasa(englishTerm) },
                 "Openverse" to { searchOpenverse(englishTerm) },
@@ -280,48 +280,83 @@ internal object WallpaperRepository {
             val imageId = item.optString("image_id")
             if (imageId.isBlank() || !item.optBoolean("is_public_domain", false)) return@mapNotNull null
             val image = "https://www.artic.edu/iiif/2/$imageId/full/843,/0/default.jpg"
-            WallpaperItem(item.optString("id"), item.optString("title", "Artwork"), image, "Art Institute", image,
+            val original = "https://www.artic.edu/iiif/2/$imageId/full/max/0/default.jpg"
+            WallpaperItem(item.optString("id"), item.optString("title", "Artwork"), image, "Art Institute", original,
                 item.optString("artist_title").ifBlank { "Public domain • Art Institute of Chicago" },
                 "https://creativecommons.org/publicdomain/zero/1.0/")
         }
     }
 
-    private fun searchMet(query: String): List<WallpaperItem> {
+    private suspend fun searchMet(query: String): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         val search = request("https://collectionapi.metmuseum.org/public/collection/v1.1/search?q=$encoded&hasImages=true&isPublicDomain=true&limit=12")
         val ids = search.optJSONArray("objectIDs") ?: return emptyList()
-        val result = mutableListOf<WallpaperItem>()
-        for (i in 0 until minOf(ids.length(), 8)) {
-            val id = ids.optInt(i)
-            val item = runCatching {
-                request("https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")
-            }.getOrNull() ?: continue
-            if (!item.optBoolean("isPublicDomain", false)) continue
-            val image = item.optString("primaryImage")
-            if (!image.startsWith("https://")) continue
-            result += WallpaperItem(id.toString(), item.optString("title", "Met collection"), 
-                item.optString("primaryImageSmall").ifBlank { image }, "The Met", image,
-                item.optString("artistDisplay").ifBlank { "Public domain • The Metropolitan Museum of Art" },
-                "https://creativecommons.org/publicdomain/zero/1.0/")
+        return coroutineScope {
+            (0 until minOf(ids.length(), 8)).map { index ->
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    val id = ids.optInt(index)
+                    try {
+                        val item = request("https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")
+                        if (!item.optBoolean("isPublicDomain", false)) return@async null
+                        val image = item.safeString("primaryImage")
+                        if (!image.startsWith("https://")) return@async null
+                        WallpaperItem(
+                            id.toString(), item.safeString("title").ifBlank { "Met collection" },
+                            item.safeString("primaryImageSmall").ifBlank { image }, "The Met", image,
+                            item.safeString("artistDisplay").ifBlank { "Public domain • The Metropolitan Museum of Art" },
+                            "https://creativecommons.org/publicdomain/zero/1.0/"
+                        )
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
         }
-        return result
     }
 
-    private fun searchNasa(query: String): List<WallpaperItem> {
+    private suspend fun searchNasa(query: String): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         val json = request("https://images-api.nasa.gov/search?q=$encoded&media_type=image")
         val items = json.optJSONObject("collection")?.optJSONArray("items") ?: return emptyList()
-        val result = mutableListOf<WallpaperItem>()
-        for (i in 0 until items.length()) {
-            val item = items.optJSONObject(i) ?: continue
-            val data = item.optJSONArray("data")?.optJSONObject(0) ?: continue
-            val links = item.optJSONArray("links")
-            val image = links?.let { array -> (0 until array.length()).asSequence().mapNotNull { array.optJSONObject(it)?.optString("href") }.firstOrNull { it.startsWith("https://") && !it.endsWith(".json") } }.orEmpty()
-            if (image.startsWith("https://")) {
-                result += WallpaperItem(data.optString("nasa_id", i.toString()), data.optString("title", "NASA image"), image, "NASA", image)
-            }
+        return coroutineScope {
+            (0 until minOf(items.length(), 15)).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val data = item.optJSONArray("data")?.optJSONObject(0) ?: return@mapNotNull null
+                val links = item.optJSONArray("links")
+                val preview = links?.let { array ->
+                    (0 until array.length()).asSequence()
+                        .mapNotNull { array.optJSONObject(it)?.safeString("href") }
+                        .firstOrNull { it.startsWith("https://") && !it.endsWith(".json") }
+                }.orEmpty()
+                if (!preview.startsWith("https://")) return@mapNotNull null
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    val nasaId = data.safeString("nasa_id").ifBlank { index.toString() }
+                    val original = try {
+                        val assets = request("https://images-api.nasa.gov/asset/$nasaId")
+                            .optJSONObject("collection")?.optJSONArray("items")
+                        val candidates = assets?.let { array ->
+                            (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                                .filter { obj ->
+                                    val href = obj.safeString("href")
+                                    href.startsWith("https://") &&
+                                        href.substringBefore("?").lowercase().let {
+                                            it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") || it.endsWith(".tif")
+                                        }
+                                }
+                        }.orEmpty()
+                        candidates.maxByOrNull { it.optLong("size", 0L) }?.safeString("href")
+                            ?.takeIf { it.isNotBlank() } ?: candidates.lastOrNull()?.safeString("href").orEmpty().ifBlank { preview }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        preview
+                    }
+                    WallpaperItem(nasaId, data.safeString("title").ifBlank { "NASA image" }, preview, "NASA", original)
+                }
+            }.awaitAll()
         }
-        return result
     }
 }
 
