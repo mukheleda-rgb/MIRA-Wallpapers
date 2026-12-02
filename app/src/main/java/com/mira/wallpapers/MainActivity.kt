@@ -366,12 +366,15 @@ internal object WallpaperRepository {
             val height = dimensions?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
             val width = dimensions?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
             WallpaperItem(
-                item.safeString("id").substringAfterLast("/").ifBlank { index.toString() },
-                item.safeString("title").ifBlank { "Library of Congress image" },
-                original, "Library of Congress", original,
-                "Library of Congress • Public domain / no known restrictions",
-                item.safeString("url").ifBlank { "https://www.loc.gov/" },
-                item.safeString("url"), width, height
+                id = item.safeString("id").substringAfterLast("/").ifBlank { index.toString() },
+                title = item.safeString("title").ifBlank { "Library of Congress image" },
+                imageUrl = original,
+                source = "Library of Congress",
+                originalUrl = original,
+                attribution = "Library of Congress • Public domain / no known restrictions",
+                viewUrl = item.safeString("url").ifBlank { "https://www.loc.gov/" },
+                width = width,
+                height = height
             )
         }
     }
@@ -1234,6 +1237,20 @@ private fun DiscoverScreen(
     }
 }
 
+@Composable
+private fun ViewerSideAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    action: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = action, modifier = Modifier.size(42.dp)) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
+        }
+        Text(label, color = Color.White.copy(alpha = .9f), fontSize = 8.sp, maxLines = 1)
+    }
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun WallpaperViewer(
@@ -1341,20 +1358,11 @@ private fun WallpaperViewer(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        @Composable
-                        fun SideAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                IconButton(onClick = action, modifier = Modifier.size(42.dp)) {
-                                    Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
-                                }
-                                Text(label, color = Color.White.copy(alpha = .9f), fontSize = 8.sp, maxLines = 1)
-                            }
-                        }
-                        SideAction(Icons.Rounded.FavoriteBorder, "مفضلة") { onFavorite(current) }
-                        SideAction(Icons.Rounded.Download, "تحميل") { showQuality = true }
-                        SideAction(Icons.Rounded.Schedule, "جدولة") { showSchedule = true }
-                        SideAction(Icons.Rounded.Tune, "تعديل") { showEditor = !showEditor }
-                        SideAction(Icons.Rounded.Wallpaper, "تعيين") { showApplyTarget = true }
+                        ViewerSideAction(Icons.Rounded.FavoriteBorder, "مفضلة") { onFavorite(current) }
+                        ViewerSideAction(Icons.Rounded.Download, "تحميل") { showQuality = true }
+                        ViewerSideAction(Icons.Rounded.Schedule, "جدولة") { showSchedule = true }
+                        ViewerSideAction(Icons.Rounded.Tune, "تعديل") { showEditor = !showEditor }
+                        ViewerSideAction(Icons.Rounded.Wallpaper, "تعيين") { showApplyTarget = true }
                     }
                 }
                 }
