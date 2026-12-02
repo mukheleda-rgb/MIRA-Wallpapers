@@ -1153,7 +1153,8 @@ private fun DiscoverScreen(
                                     onLongClick = { menuItem = item }
                                 )) {
                                 MiraWallpaperImage(url = item.imageUrl, description = item.title,
-                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop, darkSurface = surface)
+                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop,
+                                    darkSurface = surface, fallbackUrl = item.originalUrl)
                                 Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
@@ -1340,7 +1341,8 @@ private fun WallpaperViewer(
                             }.transformable(state = transformState, canPan = { zoomScale > 1.01f }),
                             contentScale = if (previewRatio > 0f) ContentScale.Crop else ContentScale.Fit,
                             colorFilter = previewColor,
-                            darkSurface = Color(0xFF111722))
+                            darkSurface = Color(0xFF111722),
+                            fallbackUrl = images[page].originalUrl)
                         if (editingCurrent && overlayText.isNotBlank()) {
                             Text(overlayText, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
