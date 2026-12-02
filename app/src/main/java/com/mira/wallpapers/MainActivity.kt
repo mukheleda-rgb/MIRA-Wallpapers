@@ -1139,22 +1139,41 @@ private fun WallpaperViewer(
                 }
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val editingCurrent = showEditor && page == pager.currentPage
+                        val previewRatio = if (editingCurrent) when (cropRatio) {
+                            "9:16" -> 9f / 16f
+                            "1:1" -> 1f
+                            "16:9" -> 16f / 9f
+                            else -> 0f
+                        } else 0f
+                        val availableRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                        val frameModifier = if (previewRatio <= 0f) Modifier.fillMaxSize()
+                            else if (availableRatio > previewRatio) Modifier.fillMaxHeight().aspectRatio(previewRatio)
+                            else Modifier.fillMaxWidth().aspectRatio(previewRatio)
+                        val previewColor = if (editingCurrent) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                            androidx.compose.ui.graphics.ColorMatrix().apply {
+                                when (imageFilter) {
+                                    "حيوي" -> setToSaturation(1.35f)
+                                    "أبيض وأسود" -> setToSaturation(0f)
+                                    "دافئ" -> setToScale(1.08f, 1f, .90f, 1f)
+                                    "بارد" -> setToScale(.92f, 1f, 1.08f, 1f)
+                                }
+                            }
+                        ) else null
                         MiraWallpaperImage(url = images[page].imageUrl, description = images[page].title,
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                            modifier = frameModifier.clip(RoundedCornerShape(4.dp)).graphicsLayer {
                                 val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                                 alpha = 1f - distance * .28f
                                 scaleX = 1f - distance * .075f
                                 scaleY = 1f - distance * .075f
                                 translationX = size.width * pageOffset * .10f
-                                rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f
+                                rotationZ = if (editingCurrent) rotation else 0f
                             },
-                            contentScale = ContentScale.Fit,
-                            colorFilter = if (showEditor && page == pager.currentPage) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                                androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
-                            ) else null,
+                            contentScale = if (previewRatio > 0f) ContentScale.Crop else ContentScale.Fit,
+                            colorFilter = previewColor,
                             darkSurface = Color(0xFF111722))
-                        if (showEditor && page == pager.currentPage && overlayText.isNotBlank()) {
+                        if (editingCurrent && overlayText.isNotBlank()) {
                             Text(overlayText, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
                                 style = MaterialTheme.typography.headlineSmall.copy(shadow = Shadow(Color.Black, blurRadius = 12f)),
@@ -1189,6 +1208,10 @@ private fun WallpaperViewer(
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
                         label = { Text("نص على الصورة (اختياري)") },
                         placeholder = { Text("اكتب عبارة قصيرة") })
+                    TextButton(onClick = {
+                        rotation = 0f; brightness = 1f; cropRatio = "الأصلية"
+                        imageFilter = "طبيعي"; overlayText = ""
+                    }, modifier = Modifier.align(Alignment.End)) { Text("إعادة ضبط التعديلات") }
                     Button(onClick = {
                         scope.launch {
                             val saved = saveEditedWallpaper(context, current, rotation, brightness, cropRatio, imageFilter, overlayText)
@@ -1367,7 +1390,7 @@ private suspend fun saveEditedWallpaper(
             val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: return@withContext false
             val written = context.contentResolver.openOutputStream(uri)?.use {
-                output.compress(Bitmap.CompressFormat.JPEG, 94, it)
+                output!!.compress(Bitmap.CompressFormat.JPEG, 94, it)
             } ?: false
             if (!written) context.contentResolver.delete(uri, null, null)
             written
@@ -1388,7 +1411,7 @@ private suspend fun applyWallpaper(
     try {
         source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
         output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
-        WallpaperManager.getInstance(context).setBitmap(output, null, true, which)
+        WallpaperManager.getInstance(context).setBitmap(output!!, null, true, which)
         true
     } catch (_: Exception) { false }
     finally { source?.recycle(); output?.recycle() }
