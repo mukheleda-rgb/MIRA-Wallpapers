@@ -1155,6 +1155,7 @@ private fun WallpaperViewer(
     var showApplyTarget by remember { mutableStateOf(false) }
     var wallpaperTarget by remember { mutableIntStateOf(WallpaperManager.FLAG_SYSTEM) }
     var quality by remember { mutableStateOf("1080p") }
+    val current = images[pager.currentPage]
     var remoteBytes by remember { mutableLongStateOf(-1L) }
     LaunchedEffect(current.originalUrl, current.imageUrl, quality) {
         remoteBytes = -1L
@@ -1178,7 +1179,6 @@ private fun WallpaperViewer(
     var cropRatio by rememberSaveable { mutableStateOf("الأصلية") }
     var imageFilter by rememberSaveable { mutableStateOf("طبيعي") }
     var overlayText by rememberSaveable { mutableStateOf("") }
-    val current = images[pager.currentPage]
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
