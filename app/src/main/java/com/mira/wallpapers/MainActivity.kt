@@ -37,7 +37,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.RadioButton
 import androidx.work.Constraints
 import androidx.work.NetworkType
@@ -286,59 +285,6 @@ private object WallpaperRepository {
     }
 }
 
-private suspend fun generateAndSaveAiWallpaper(context: Context, prompt: String, model: String, width: Int, height: Int, apiKey: String): Uri =
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        require(apiKey.isNotBlank()) { "أدخل مفتاح Pollinations أولاً" }
-        val p = java.net.URLEncoder.encode(prompt, "UTF-8")
-        val m = java.net.URLEncoder.encode(model, "UTF-8")
-        val url = java.net.URL("https://gen.pollinations.ai/image/" + p + "?model=" + m + "&width=" + width + "&height=" + height)
-        val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
-            connectTimeout = 30000; readTimeout = 180000
-            setRequestProperty("Authorization", "Bearer " + apiKey)
-            setRequestProperty("Accept", "image/*")
-            setRequestProperty("User-Agent", "MIRA-Wallpapers/1.0 Android")
-        }
-        try {
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }?.take(180).orEmpty()
-                throw java.io.IOException(when (code) {
-                    401 -> "مفتاح API غير صحيح أو غير مصرح به (401)"
-                    402 -> "رصيد الحساب أو ميزانيته غير كافية (402)"
-                    429 -> "طلبات كثيرة؛ حاول لاحقاً (429)"
-                    else -> "فشل التوليد: HTTP " + code + " " + detail
-                })
-            }
-            val bytes = connection.inputStream.use { it.readBytes() }
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: throw java.io.IOException("الخدمة لم تُرجع صورة صالحة")
-            bitmap.recycle()
-            val filename = "MIRA_AI_" + System.currentTimeMillis() + ".jpg"
-            if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MIRA Wallpapers/AI")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: throw java.io.IOException("تعذر إنشاء ملف الصورة")
-                try {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                        ?: throw java.io.IOException("تعذر حفظ الصورة")
-                    val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-                    context.contentResolver.update(uri, ready, null, null)
-                    uri
-                } catch (e: Exception) {
-                    context.contentResolver.delete(uri, null, null); throw e
-                }
-            } else {
-                val folder = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MIRA Wallpapers/AI").apply { mkdirs() }
-                val file = java.io.File(folder, filename); file.writeBytes(bytes); Uri.fromFile(file)
-            }
-        } finally { connection.disconnect() }
-    }
-
 private suspend fun generateOfflineWallpaper(
     context: Context, style: String, ratio: String, variation: Int
 ): Uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -476,7 +422,6 @@ private suspend fun generateOfflineWallpaper(
 
 @Composable
 private fun AiWallpaperGeneratorScreen(
-    apiKey: String, onApiKeyChange: (String) -> Unit,
     surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -567,7 +512,6 @@ private fun MiraApp(activity: MainActivity) {
     val tabHistory = remember { mutableStateListOf<Int>() }
     var showExitDialog by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
-    var imageApiKey by remember { mutableStateOf("") }
     var source by remember { mutableStateOf("الكل") }
     var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
     var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
@@ -713,7 +657,7 @@ private fun MiraApp(activity: MainActivity) {
                                 },
                                 surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             3 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
-                            4 -> AiWallpaperGeneratorScreen(imageApiKey, { imageApiKey = it }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            4 -> AiWallpaperGeneratorScreen(surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
                                 dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
                                 fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
