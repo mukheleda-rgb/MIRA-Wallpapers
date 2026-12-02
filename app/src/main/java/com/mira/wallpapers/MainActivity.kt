@@ -163,6 +163,15 @@ private fun MiraApp(activity: MainActivity) {
     var cardAlpha by remember { mutableFloatStateOf(prefs.getFloat("card_alpha", .88f)) }
     var fontChoice by remember { mutableStateOf(prefs.getString("font_choice", "sans") ?: "sans") }
     var backgroundTab by remember { mutableIntStateOf(0) }
+    val favoriteItems = remember { mutableStateListOf<WallpaperItem>().apply {
+        try {
+            val array = org.json.JSONArray(prefs.getString("favorites_json", "[]"))
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                add(WallpaperItem(item.optString("id"), item.optString("title"), item.optString("url"), item.optString("source")))
+            }
+        } catch (_: Exception) { }
+    } }
     val tabBackgrounds = remember { mutableStateMapOf<Int, String>().apply {
         for (i in 0..3) prefs.getString("tab_bg_$i", null)?.let { put(i, it) }
     } }
@@ -185,10 +194,31 @@ private fun MiraApp(activity: MainActivity) {
     val colors = if (dark) darkColorScheme(primary = accent, secondary = theme.accent2, background = bg, surface = surface, onBackground = text, onSurface = text)
         else lightColorScheme(primary = theme.accent2, secondary = theme.accent, background = bg, surface = surface, onBackground = text, onSurface = text)
 
-    LaunchedEffect(themeIndex, appearance, dim, blur) {
+    LaunchedEffect(themeIndex, appearance, dim, blur, cardAlpha, fontChoice) {
         prefs.edit().putInt("theme_index", themeIndex).putString("appearance", appearance)
             .putFloat("background_dim", dim).putFloat("background_blur", blur)
             .putFloat("card_alpha", cardAlpha).putString("font_choice", fontChoice).apply()
+    }
+    LaunchedEffect(favoriteItems.toList()) {
+        val array = org.json.JSONArray()
+        favoriteItems.forEach { item ->
+            array.put(org.json.JSONObject().put("id", item.id).put("title", item.title).put("url", item.imageUrl).put("source", item.source))
+        }
+        prefs.edit().putString("favorites_json", array.toString()).apply()
+    }
+    val toggleFavorite: (WallpaperItem) -> Unit = { item ->
+        val index = favoriteItems.indexOfFirst { it.id == item.id && it.source == item.source }
+        if (index >= 0) favoriteItems.removeAt(index) else favoriteItems.add(item)
+    }
+    val downloadImage: (WallpaperItem) -> Unit = { item ->
+        try {
+            val safeName = item.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifBlank { "MIRA_Wallpaper" }
+            val request = android.app.DownloadManager.Request(android.net.Uri.parse(item.imageUrl))
+                .setTitle(item.title).setDescription("MIRA Wallpapers")
+                .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName.jpg")
+            (activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(request)
+        } catch (_: Exception) { }
     }
 
     BackHandler {
@@ -236,12 +266,13 @@ private fun MiraApp(activity: MainActivity) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
                         MiraBrandHeader(accent, theme.accent2, text)
                         when (selectedTab) {
-                            0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent,
+                                favoriteItems.map { fav -> "${fav.source}:${fav.id}" }.toSet(), toggleFavorite, downloadImage, Modifier.weight(1f).fillMaxWidth())
                             1 -> CategoriesScreen(theme, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth()) { term ->
                                 search = term
                                 if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
                             }
-                            2 -> EmptyScreen(Icons.Rounded.FavoriteBorder, "مفضلتك تنتظرك", "ستظهر هنا الخلفيات التي تحفظها", text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            2 -> FavoritesScreen(favoriteItems, toggleFavorite, downloadImage, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
                                 dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
                                 fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
@@ -272,7 +303,9 @@ private fun MiraApp(activity: MainActivity) {
 @Composable
 private fun DiscoverScreen(
     search: String, onSearch: (String) -> Unit, source: String, onSource: (String) -> Unit,
-    theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
+    theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color,
+    favoriteKeys: Set<String>, onFavorite: (WallpaperItem) -> Unit, onDownload: (WallpaperItem) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var images by remember { mutableStateOf<List<WallpaperItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
@@ -341,22 +374,56 @@ private fun DiscoverScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    scope.launch {
-                        try {
-                            val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                android.graphics.BitmapFactory.decodeStream(java.net.URL(item.imageUrl).openStream())
-                            }
-                            if (bitmap != null) {
-                                WallpaperManager.getInstance(appContext).setBitmap(bitmap)
-                            }
-                        } catch (_: Exception) { }
-                        selected = null
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
+                    TextButton(onClick = { onFavorite(item) }) {
+                        Icon(if (favoriteKeys.contains("${item.source}:${item.id}")) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null)
+                        Text(if (favoriteKeys.contains("${item.source}:${item.id}")) "إزالة" else "حفظ")
                     }
-                }) { Text("تعيين كخلفية") }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try {
+                                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    android.graphics.BitmapFactory.decodeStream(java.net.URL(item.imageUrl).openStream())
+                                }
+                                if (bitmap != null) WallpaperManager.getInstance(appContext).setBitmap(bitmap)
+                            } catch (_: Exception) { }
+                            selected = null
+                        }
+                    }) { Text("تعيين") }
+                }
             },
             dismissButton = { TextButton(onClick = { selected = null }) { Text("إغلاق") } }
         )
+    }
+}
+
+@Composable
+private fun FavoritesScreen(
+    items: List<WallpaperItem>, onRemove: (WallpaperItem) -> Unit, onDownload: (WallpaperItem) -> Unit,
+    surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+        Text("خلفياتك المفضلة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("${items.size} خلفية محفوظة محلياً على هذا الجهاز", color = secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        if (items.isEmpty()) {
+            EmptyScreen(Icons.Rounded.FavoriteBorder, "لا توجد مفضلات بعد", "احفظ الصور التي تعجبك من شاشة اكتشف", text, secondary, accent)
+        } else {
+            LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(items, key = { it.id + it.source }) { item ->
+                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current))) {
+                        AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop)
+                        Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(8.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
+                            TextButton(onClick = { onRemove(item) }) { Icon(Icons.Rounded.DeleteOutline, null); Text("إزالة") }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
