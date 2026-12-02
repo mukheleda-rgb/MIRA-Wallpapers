@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -377,7 +378,7 @@ private fun CategoriesScreen(theme: MiraTheme, surface: Color, text: Color, seco
         Spacer(Modifier.height(18.dp))
         LazyVerticalGrid(columns = GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(categories) { item ->
-                Column(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(item.third)).clickable { onSelect(item.first) }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(item.third.map { it.copy(alpha = LocalCardAlpha.current) })).clickable { onSelect(item.first) }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     Icon(Icons.Rounded.Wallpaper, null, tint = Color.White, modifier = Modifier.size(28.dp))
                     Column {
                         Text(item.first, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -409,7 +410,7 @@ private fun SettingsScreen(
     backgroundTab: Int, onBackgroundTab: (Int) -> Unit, onPickBackground: (Int) -> Unit, onRemoveBackground: (Int) -> Unit,
     surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
 ) {
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
         Spacer(Modifier.height(20.dp))
         Text("الإعدادات", color = text, fontSize = 27.sp, fontWeight = FontWeight.Bold)
         Text("تحكم كامل بمظهر MIRA Wallpapers", color = secondary, fontSize = 12.sp)
