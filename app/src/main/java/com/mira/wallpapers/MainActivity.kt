@@ -44,6 +44,7 @@ import androidx.work.Data
 import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -440,6 +441,8 @@ private fun DiscoverScreen(
     var images by remember { mutableStateOf<List<WallpaperItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var selectedIndex by remember { mutableIntStateOf(-1) }
+    var menuItem by remember { mutableStateOf<WallpaperItem?>(null) }
+    var infoItem by remember { mutableStateOf<WallpaperItem?>(null) }
     LaunchedEffect(search, source) {
         loading = true
         delay(350)
@@ -457,7 +460,7 @@ private fun DiscoverScreen(
                 leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
             Spacer(Modifier.height(10.dp))
         }
-        stickyHeader {
+        item {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .97f)).padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met").forEach { platform ->
@@ -483,19 +486,48 @@ private fun DiscoverScreen(
             lazyColumnItems(images.chunked(2), key = { row -> row.joinToString("|") { it.source + it.id } }) { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
-                        Column(Modifier.weight(1f).padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
-                            .background(surface.copy(alpha = LocalCardAlpha.current)).clickable {
-                                selectedIndex = images.indexOfFirst { it.id == item.id && it.source == item.source }
-                            }) {
-                            AsyncImage(model = item.imageUrl, contentDescription = item.title,
-                                modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop)
-                            Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { onFavorite(item) }) {
-                                    Icon(if (favoriteKeys.contains("${item.source}:${item.id}")) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                        contentDescription = "المفضلة", tint = accent)
+                        Box(Modifier.weight(1f).padding(bottom = 10.dp)) {
+                            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                .background(surface.copy(alpha = LocalCardAlpha.current))
+                                .combinedClickable(
+                                    onClick = {
+                                        selectedIndex = images.indexOfFirst { it.id == item.id && it.source == item.source }
+                                    },
+                                    onLongClick = { menuItem = item }
+                                )) {
+                                AsyncImage(model = item.imageUrl, contentDescription = item.title,
+                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop)
+                                Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                                    IconButton(onClick = { onFavorite(item) }) {
+                                        Icon(if (favoriteKeys.contains("${item.source}:${item.id}")) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                            contentDescription = "المفضلة", tint = accent)
+                                    }
                                 }
+                            }
+                            DropdownMenu(
+                                expanded = menuItem?.let { it.id == item.id && it.source == item.source } == true,
+                                onDismissRequest = { menuItem = null }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("تنزيل مباشر") },
+                                    leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                                    onClick = { menuItem = null; onDownload(item, "original") }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("تحديد / استخدام") },
+                                    leadingIcon = { Icon(Icons.Rounded.Wallpaper, null) },
+                                    onClick = {
+                                        menuItem = null
+                                        selectedIndex = images.indexOfFirst { it.id == item.id && it.source == item.source }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("معلومات الصورة") },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                                    onClick = { menuItem = null; infoItem = item }
+                                )
                             }
                         }
                     }
@@ -503,6 +535,25 @@ private fun DiscoverScreen(
                 }
             }
         }
+    }
+    infoItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { infoItem = null },
+            title = { Text("معلومات الصورة") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(item.title, fontWeight = FontWeight.Bold)
+                    Text("المصدر: ${item.source}")
+                    if (item.attribution.isNotBlank()) Text("صاحب الصورة / الإسناد: ${item.attribution}")
+                    if (item.licenseUrl.isNotBlank()) Text("رابط الترخيص: ${item.licenseUrl}", color = accent)
+                    else Text("لم يوفر المصدر رابط ترخيص منفصلاً لهذه الصورة.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { infoItem = null }) { Text("إغلاق") } },
+            containerColor = surface,
+            titleContentColor = text,
+            textContentColor = secondary
+        )
     }
     if (selectedIndex >= 0 && images.isNotEmpty()) {
         WallpaperViewer(images, selectedIndex, favoriteKeys, { selectedIndex = -1 }, onFavorite, onDownload, accent)
@@ -529,7 +580,7 @@ private fun WallpaperViewer(
     val current = images[pager.currentPage]
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF05070D)) {
-            Column(Modifier.fillMaxSize().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 14.dp).navigationBarsPadding()) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
                     Text(current.title, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
