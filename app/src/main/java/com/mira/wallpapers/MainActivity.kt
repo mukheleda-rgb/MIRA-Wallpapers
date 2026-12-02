@@ -164,11 +164,11 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
     }
 }
 
-internal data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "", val viewUrl: String = imageUrl)
+internal data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "", val viewUrl: String = imageUrl, val width: Int = 0, val height: Int = 0)
 
 private data class DownloadRecord(val id: Long, val title: String, val url: String, val quality: String, val source: String)
 
-internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: Map<String, String>)
+internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: Map<String, String>, val hasMore: Boolean = false)
 
 private fun org.json.JSONObject.safeString(key: String): String =
     if (isNull(key)) "" else optString(key).takeUnless { it == "null" }.orEmpty()
@@ -177,9 +177,9 @@ private fun secureImageUrl(value: String): String =
     if (value.startsWith("http://", ignoreCase = true)) "https://" + value.removePrefix("http://") else value
 
 internal object WallpaperRepository {
-    suspend fun search(query: String, source: String): List<WallpaperItem> = searchDetailed(query, source).items
+    suspend fun search(query: String, source: String): List<WallpaperItem> = searchDetailed(query, source, 0).items
 
-    suspend fun searchDetailed(query: String, source: String): SearchOutcome =
+    suspend fun searchDetailed(query: String, source: String, page: Int = 0): SearchOutcome =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val term = query.trim().ifBlank { "nature" }
             val englishTerm = when (term.lowercase()) {
@@ -188,11 +188,11 @@ internal object WallpaperRepository {
                 "جبال" -> "mountains"; "زهور" -> "flowers"; "مدينة" -> "city"; else -> term
             }
             val providers: List<Pair<String, suspend () -> List<WallpaperItem>>> = listOf(
-                "Wikimedia" to { searchCommons(term) },
-                "NASA" to { searchNasa(englishTerm) },
-                "Openverse" to { searchOpenverse(englishTerm) },
-                "Art Institute" to { searchArtInstitute(englishTerm) },
-                "The Met" to { searchMet(englishTerm) }
+                "Wikimedia" to { searchCommons(term, page) },
+                "NASA" to { searchNasa(englishTerm, page) },
+                "Openverse" to { searchOpenverse(englishTerm, page) },
+                "Art Institute" to { searchArtInstitute(englishTerm, page) },
+                "The Met" to { searchMet(englishTerm, page) }
             )
             val selected = if (source == "الكل") providers else providers.filter { it.first == source }
             val responses = coroutineScope {
@@ -209,7 +209,17 @@ internal object WallpaperRepository {
             val failures = responses.mapNotNull { (provider, result) ->
                 result.exceptionOrNull()?.let { provider to (it.message ?: "تعذر الاتصال بالمصدر") }
             }.toMap()
-            SearchOutcome(items, failures)
+            val hasMore = responses.any { (provider, result) ->
+                val count = result.getOrElse { emptyList() }.size
+                count >= when (provider) {
+                    "Wikimedia" -> 50
+                    "Openverse", "Art Institute" -> 30
+                    "NASA" -> 15
+                    "The Met" -> 8
+                    else -> Int.MAX_VALUE
+                }
+            }
+            SearchOutcome(items, failures, hasMore)
         }
 
     private fun request(url: String): org.json.JSONObject {
@@ -231,9 +241,9 @@ internal object WallpaperRepository {
         }
     }
 
-    private fun searchCommons(query: String): List<WallpaperItem> {
+    private fun searchCommons(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&prop=imageinfo&iiprop=url&iiurlwidth=1000"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&gsroffset=${page * 50}&prop=imageinfo&iiprop=url|size&iiurlwidth=1000"
         val pages = request(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val result = mutableListOf<WallpaperItem>()
         val keys = pages.keys()
@@ -243,15 +253,16 @@ internal object WallpaperRepository {
             val image = info.optString("thumburl").ifBlank { info.optString("url") }
             val original = info.optString("url").ifBlank { image }
             if (image.startsWith("https://")) {
-                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", original)
+                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", original,
+                    width = info.optInt("width", 0), height = info.optInt("height", 0))
             }
         }
         return result
     }
 
-    private fun searchOpenverse(query: String): List<WallpaperItem> {
+    private fun searchOpenverse(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val json = request("https://api.openverse.org/v1/images/?q=$encoded&license_type=commercial&mature=false&page_size=30")
+        val json = request("https://api.openverse.org/v1/images/?q=$encoded&license_type=commercial&mature=false&page_size=30&page=${page + 1}")
         val results = json.optJSONArray("results") ?: return emptyList()
         return (0 until results.length()).mapNotNull { i ->
             val item = results.optJSONObject(i) ?: return@mapNotNull null
@@ -265,15 +276,16 @@ internal object WallpaperRepository {
                 item.safeString("attribution").ifBlank {
                     listOf(item.safeString("creator"), item.safeString("license")).filter { it.isNotBlank() }.joinToString(" • ")
                 },
-                item.safeString("license_url"), item.safeString("foreign_landing_url").ifBlank { original }
+                item.safeString("license_url"), item.safeString("foreign_landing_url").ifBlank { original },
+                item.optInt("width", 0), item.optInt("height", 0)
             )
         }
     }
 
-    private fun searchArtInstitute(query: String): List<WallpaperItem> {
+    private fun searchArtInstitute(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         val fields = "id,title,image_id,artist_title,is_public_domain"
-        val json = request("https://api.artic.edu/api/v1/artworks/search?q=$encoded&query[term][is_public_domain]=true&limit=30&fields=$fields")
+        val json = request("https://api.artic.edu/api/v1/artworks/search?q=$encoded&query[term][is_public_domain]=true&limit=30&page=${page + 1}&fields=$fields")
         val results = json.optJSONArray("data") ?: return emptyList()
         return (0 until results.length()).mapNotNull { i ->
             val item = results.optJSONObject(i) ?: return@mapNotNull null
@@ -287,9 +299,9 @@ internal object WallpaperRepository {
         }
     }
 
-    private suspend fun searchMet(query: String): List<WallpaperItem> {
+    private suspend fun searchMet(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val search = request("https://collectionapi.metmuseum.org/public/collection/v1.1/search?q=$encoded&hasImages=true&isPublicDomain=true&limit=12")
+        val search = request("https://collectionapi.metmuseum.org/public/collection/v1.1/search?q=$encoded&hasImages=true&isPublicDomain=true&limit=8&offset=${page * 8}")
         val ids = search.optJSONArray("objectIDs") ?: return emptyList()
         return coroutineScope {
             (0 until minOf(ids.length(), 8)).map { index ->
@@ -316,9 +328,9 @@ internal object WallpaperRepository {
         }
     }
 
-    private suspend fun searchNasa(query: String): List<WallpaperItem> {
+    private suspend fun searchNasa(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val json = request("https://images-api.nasa.gov/search?q=$encoded&media_type=image")
+        val json = request("https://images-api.nasa.gov/search?q=$encoded&media_type=image&page=${page + 1}")
         val items = json.optJSONObject("collection")?.optJSONArray("items") ?: return emptyList()
         return coroutineScope {
             (0 until minOf(items.length(), 15)).mapNotNull { index ->
