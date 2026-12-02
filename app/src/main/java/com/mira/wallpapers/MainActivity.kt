@@ -508,7 +508,7 @@ private fun DownloadsScreen(
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(records, key = { it.id }) { record ->
+                lazyColumnItems(records, key = { it.id }) { record ->
                     val snap = snapshots[record.id]
                     val status = snap?.status ?: -1
                     val total = snap?.total ?: -1L
