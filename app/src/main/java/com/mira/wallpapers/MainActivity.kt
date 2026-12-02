@@ -76,13 +76,43 @@ private val LocalCardAlpha = compositionLocalOf { 0.92f }
 
 @Composable
 private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
-    Column(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("MIRA Wallpapers", fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp,
-            style = MaterialTheme.typography.headlineSmall.copy(
-                brush = Brush.horizontalGradient(listOf(accent, accent2, accent)),
-                shadow = Shadow(color = accent.copy(alpha = .55f), blurRadius = 18f)
-            ))
-        Text("by MOKHALAD", color = accent.copy(alpha = .88f), fontSize = 9.sp, letterSpacing = 2.2.sp)
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "miraBrand")
+    val phase by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(4200, easing = androidx.compose.animation.core.LinearEasing)
+        ), label = "wavePhase"
+    )
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().height(76.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                repeat(3) { n ->
+                    val path = androidx.compose.ui.graphics.Path()
+                    for (i in 0..80) {
+                        val x = w * i / 80f
+                        val y = h * (.50f + .12f * kotlin.math.sin((i / 80f * 6.28f * 2f) + phase * 6.28f + n * .9f))
+                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    drawPath(path, if (n % 2 == 0) accent.copy(alpha = .30f) else accent2.copy(alpha = .24f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx()))
+                }
+                repeat(38) { i ->
+                    val x = ((i * 47f + phase * w * (if (i % 2 == 0) 1f else -1f)) % w + w) % w
+                    val y = h * (.12f + ((i * 29) % 73) / 100f)
+                    val fade = (0.10f + .48f * kotlin.math.abs(kotlin.math.sin(phase * 6.28f + i))).coerceIn(.08f, .58f)
+                    drawCircle(if (i % 2 == 0) accent.copy(alpha = fade) else accent2.copy(alpha = fade),
+                        radius = (1.0f + (i % 3)) * density, center = androidx.compose.ui.geometry.Offset(x, y))
+                }
+            }
+            Text("MIRA Wallpapers", fontSize = 35.sp, fontWeight = FontWeight.Black, letterSpacing = 1.8.sp,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    brush = Brush.horizontalGradient(listOf(accent, Color(0xFFFF8CEB), accent2, accent)),
+                    shadow = Shadow(color = accent.copy(alpha = .72f), blurRadius = 25f)
+                ))
+        }
+        Text("by MOKHALAD", color = accent.copy(alpha = .92f), fontSize = 10.sp, letterSpacing = 2.6.sp)
     }
 }
 
