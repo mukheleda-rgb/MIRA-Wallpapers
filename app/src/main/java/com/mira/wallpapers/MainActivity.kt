@@ -49,6 +49,10 @@ import androidx.work.WorkerParameters
 import androidx.work.Data
 import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -1382,7 +1386,7 @@ private fun WallpaperViewer(
                             darkSurface = Color(0xFF111722),
                             fallbackUrl = images[page].originalUrl)
                         if (editingCurrent && cropRatio == "حر") {
-                            Canvas(
+                            androidx.compose.foundation.Canvas(
                                 Modifier.fillMaxSize().pointerInput(page, cropRatio) {
                                     detectDragGestures(
                                         onDragStart = { point ->
