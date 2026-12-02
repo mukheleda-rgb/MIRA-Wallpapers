@@ -1009,6 +1009,8 @@ private fun WallpaperViewer(
     var showQuality by remember { mutableStateOf(false) }
     var showSchedule by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
+    var showApplyTarget by remember { mutableStateOf(false) }
+    var wallpaperTarget by remember { mutableIntStateOf(WallpaperManager.FLAG_SYSTEM) }
     var quality by remember { mutableStateOf("1080p") }
     var days by remember { mutableIntStateOf(1) }
     var rotation by remember { mutableFloatStateOf(0f) }
@@ -1069,16 +1071,42 @@ private fun WallpaperViewer(
                     TextButton(onClick = { showQuality = true }) { Icon(Icons.Rounded.Download, null); Text("تحميل") }
                     TextButton(onClick = { showSchedule = true }) { Icon(Icons.Rounded.Schedule, null); Text("جدولة") }
                     TextButton(onClick = { showEditor = !showEditor }) { Icon(Icons.Rounded.Tune, null); Text("تعديل") }
-                    TextButton(onClick = {
-                        scope.launch {
-                            val applied = applyWallpaper(context, current, if (showEditor) rotation else 0f)
-                            Toast.makeText(context, if (applied) "تم تعيين الخلفية" else "تعذر تعيين الخلفية", Toast.LENGTH_LONG).show()
-                        }
-                    }) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين") }
+                    TextButton(onClick = { showApplyTarget = true }) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين") }
                 }
             }
         }
     }
+    if (showApplyTarget) AlertDialog(
+        onDismissRequest = { showApplyTarget = false },
+        title = { Text("أين تريد تعيين الخلفية؟") },
+        text = {
+            Column {
+                listOf(
+                    WallpaperManager.FLAG_SYSTEM to "الشاشة الرئيسية",
+                    WallpaperManager.FLAG_LOCK to "شاشة القفل",
+                    (WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK) to "الشاشتان معاً"
+                ).forEach { (flag, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = wallpaperTarget == flag, onClick = { wallpaperTarget = flag })
+                        Text(label, modifier = Modifier.clickable { wallpaperTarget = flag })
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                showApplyTarget = false
+                scope.launch {
+                    val applied = applyWallpaper(
+                        context, current, if (showEditor) rotation else 0f,
+                        if (showEditor) brightness else 1f, wallpaperTarget
+                    )
+                    Toast.makeText(context, if (applied) "تم تعيين الخلفية" else "تعذر تعيين الخلفية", Toast.LENGTH_LONG).show()
+                }
+            }) { Text("تطبيق") }
+        },
+        dismissButton = { TextButton(onClick = { showApplyTarget = false }) { Text("إلغاء") } }
+    )
     if (showQuality) AlertDialog(onDismissRequest = { showQuality = false }, title = { Text("جودة التنزيل") },
         text = { Column {
             listOf("720p" to "عادية • حجم أقل", "1080p" to "عالية • موصى بها", "original" to "الأصلية • أعلى دقة متاحة").forEach { (key, label) ->
@@ -1108,7 +1136,7 @@ private fun WallpaperViewer(
 private suspend fun saveEditedWallpaper(context: Context, item: WallpaperItem, rotation: Float, brightness: Float): Boolean =
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         try {
-            val source = java.net.URL(item.originalUrl).openStream().use { BitmapFactory.decodeStream(it) } ?: return@withContext false
+            val source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
             val matrix = Matrix().apply { postRotate(rotation) }
             val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
             val output = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
@@ -1137,20 +1165,38 @@ private suspend fun saveEditedWallpaper(context: Context, item: WallpaperItem, r
         } catch (_: Exception) { false }
     }
 
-private suspend fun applyWallpaper(context: Context, item: WallpaperItem, rotation: Float): Boolean =
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        try {
-            val source = java.net.URL(item.originalUrl).openStream().use { BitmapFactory.decodeStream(it) } ?: return@withContext false
-            val matrix = Matrix().apply { postRotate(rotation) }
-            val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            WallpaperManager.getInstance(context).setBitmap(rotated)
-            source.recycle(); rotated.recycle()
-            true
-        } catch (_: Exception) { false }
+private suspend fun applyWallpaper(
+    context: Context, item: WallpaperItem, rotation: Float, brightness: Float, which: Int
+): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    var source: Bitmap? = null
+    var rotated: Bitmap? = null
+    var output: Bitmap? = null
+    try {
+        source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
+        val matrix = Matrix().apply { postRotate(rotation) }
+        rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        if (brightness != 1f) {
+            output = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
+            val paint = Paint().apply {
+                colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+                    brightness,0f,0f,0f,0f, 0f,brightness,0f,0f,0f, 0f,0f,brightness,0f,0f, 0f,0f,0f,1f,0f
+                )))
+            }
+            Canvas(output).drawBitmap(rotated, 0f, 0f, paint)
+        }
+        WallpaperManager.getInstance(context).setBitmap(output ?: rotated, null, true, which)
+        true
+    } catch (_: Exception) {
+        false
+    } finally {
+        source?.recycle()
+        if (rotated !== source) rotated?.recycle()
+        if (output !== rotated) output?.recycle()
     }
+}
 
 private fun scheduleWallpaper(context: Context, item: WallpaperItem, days: Int) {
-    val data = Data.Builder().putString("image_url", item.originalUrl).build()
+    val data = Data.Builder().putString("fallback_url", item.originalUrl).build()
     val request = PeriodicWorkRequestBuilder<WallpaperScheduleWorker>(days.toLong(), TimeUnit.DAYS)
         .setInputData(data)
         .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
@@ -1162,12 +1208,21 @@ private fun scheduleWallpaper(context: Context, item: WallpaperItem, days: Int) 
 
 class WallpaperScheduleWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val url = inputData.getString("image_url") ?: return Result.failure()
+        val prefs = applicationContext.getSharedPreferences("mira_wallpapers", Context.MODE_PRIVATE)
+        val fallback = inputData.getString("fallback_url").orEmpty()
+        val favorites = try { org.json.JSONArray(prefs.getString("favorites_json", "[]")) } catch (_: Exception) { org.json.JSONArray() }
+        val url = if (favorites.length() > 0) {
+            val index = prefs.getInt("schedule_favorite_index", 0).mod(favorites.length())
+            val favorite = favorites.optJSONObject(index)
+            prefs.edit().putInt("schedule_favorite_index", (index + 1) % favorites.length()).apply()
+            favorite?.safeString("original")?.ifBlank { favorite.safeString("url") }.orEmpty().ifBlank { fallback }
+        } else fallback
+        if (url.isBlank()) return Result.failure()
         return try {
             val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                java.net.URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+                decodeWallpaperBitmap(url)
             } ?: return Result.retry()
-            WallpaperManager.getInstance(applicationContext).setBitmap(bitmap)
+            WallpaperManager.getInstance(applicationContext).setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
             bitmap.recycle()
             Result.success()
         } catch (_: Exception) { Result.retry() }
