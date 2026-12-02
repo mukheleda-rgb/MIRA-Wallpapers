@@ -1258,13 +1258,14 @@ private fun DiscoverScreen(
 private fun ViewerSideAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    scale: Float = 1f,
     action: () -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = action, modifier = Modifier.size(42.dp)) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
+        IconButton(onClick = action, modifier = Modifier.size((42f * scale).dp)) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size((21f * scale).dp))
         }
-        Text(label, color = Color.White.copy(alpha = .9f), fontSize = 8.sp, maxLines = 1)
+        Text(label, color = Color.White.copy(alpha = .9f), fontSize = (8f * scale).sp, maxLines = 1)
     }
 }
 
@@ -1309,6 +1310,7 @@ private fun WallpaperViewer(
     var imageFilter by rememberSaveable { mutableStateOf("طبيعي") }
     var overlayText by rememberSaveable { mutableStateOf("") }
     var freeCropRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)) }
+    var freeCropStart by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(.08f, .08f)) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var zoomOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var toolbarScale by rememberSaveable { mutableFloatStateOf(1f) }
@@ -1334,7 +1336,7 @@ private fun WallpaperViewer(
                     Text("${pager.currentPage + 1}/${images.size}", color = Color.White, fontSize = 12.sp)
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().padding(end = 62.dp)) { page ->
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val editingCurrent = showEditor && page == pager.currentPage
@@ -1380,15 +1382,16 @@ private fun WallpaperViewer(
                                         onDragStart = { point ->
                                             val x = (point.x / size.width).coerceIn(0f, 1f)
                                             val y = (point.y / size.height).coerceIn(0f, 1f)
+                                            freeCropStart = androidx.compose.ui.geometry.Offset(x, y)
                                             freeCropRect = androidx.compose.ui.geometry.Rect(x, y, x, y)
                                         },
                                         onDrag = { change, _ ->
                                             change.consume()
                                             val x = (change.position.x / size.width).coerceIn(0f, 1f)
                                             val y = (change.position.y / size.height).coerceIn(0f, 1f)
-                                            val start = androidx.compose.ui.geometry.Offset(freeCropRect.left, freeCropRect.top)
                                             freeCropRect = androidx.compose.ui.geometry.Rect(
-                                                minOf(start.x, x), minOf(start.y, y), maxOf(start.x, x), maxOf(start.y, y)
+                                                minOf(freeCropStart.x, x), minOf(freeCropStart.y, y),
+                                                maxOf(freeCropStart.x, x), maxOf(freeCropStart.y, y)
                                             )
                                         }
                                     )
@@ -1440,7 +1443,7 @@ private fun WallpaperViewer(
                             IconButton(onClick = { toolbarScale = (toolbarScale - .15f).coerceIn(.65f, 1.5f) }, modifier = Modifier.size((25f * toolbarScale).dp)) {
                                 Icon(Icons.Rounded.Remove, "تصغير الأزرار", tint = Color.White, modifier = Modifier.size((15f * toolbarScale).dp))
                             }
-                            Icon(Icons.Rounded.DragIndicator, "اسحب لنقل شريط التحكم", tint = Color.White.copy(alpha = .75f), modifier = Modifier.size((15f * toolbarScale).dp))
+                            Icon(Icons.Rounded.OpenWith, "اسحب لنقل شريط التحكم", tint = Color.White.copy(alpha = .75f), modifier = Modifier.size((15f * toolbarScale).dp))
                             IconButton(onClick = { toolbarScale = (toolbarScale + .15f).coerceIn(.65f, 1.5f) }, modifier = Modifier.size((25f * toolbarScale).dp)) {
                                 Icon(Icons.Rounded.Add, "تكبير الأزرار", tint = Color.White, modifier = Modifier.size((15f * toolbarScale).dp))
                             }
@@ -1678,7 +1681,7 @@ private suspend fun applyWallpaper(
     var output: Bitmap? = null
     try {
         source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
-        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
+        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText, freeCropRect)
         WallpaperManager.getInstance(context).setBitmap(output!!, null, true, which)
         true
     } catch (_: Exception) { false }
