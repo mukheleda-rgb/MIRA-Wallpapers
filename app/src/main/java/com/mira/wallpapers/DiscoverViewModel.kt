@@ -1,6 +1,7 @@
 package com.mira.wallpapers
 
 import androidx.lifecycle.ViewModel
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -19,6 +20,7 @@ internal data class DiscoverUiState(
 internal class DiscoverViewModel : ViewModel() {
     private val _state = MutableStateFlow(DiscoverUiState())
     val state = _state.asStateFlow()
+    val listState = LazyListState()
 
     private val cache = object : LinkedHashMap<String, DiscoverUiState>(16, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DiscoverUiState>?): Boolean =
