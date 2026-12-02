@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,14 +39,16 @@ internal fun MiraWallpaperImage(
     description: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    darkSurface: Color = MaterialTheme.colorScheme.surface
+    darkSurface: Color = MaterialTheme.colorScheme.surface,
+    colorFilter: ColorFilter? = null
 ) {
     val context = LocalContext.current
     var retry by remember(url) { mutableIntStateOf(0) }
     val request = remember(url, retry) {
         ImageRequest.Builder(context)
             .data(url)
-            .memoryCacheKey("mira-wallpaper:$url")
+            .memoryCacheKey("mira-wallpaper:$url:" + if (contentScale == ContentScale.Fit) "full" else "thumb")
+            .apply { if (contentScale == ContentScale.Fit) placeholderMemoryCacheKey("mira-wallpaper:$url:thumb") }
             .diskCacheKey("mira-wallpaper:$url")
             .crossfade(true)
             .build()
@@ -55,7 +58,8 @@ internal fun MiraWallpaperImage(
         model = request,
         contentDescription = description,
         modifier = modifier,
-        contentScale = contentScale
+        contentScale = contentScale,
+        colorFilter = colorFilter
     ) {
         when (painter.state) {
             is coil.compose.AsyncImagePainter.State.Loading -> {
