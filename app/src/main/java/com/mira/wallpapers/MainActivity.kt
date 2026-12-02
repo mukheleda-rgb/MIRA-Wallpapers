@@ -364,7 +364,7 @@ private suspend fun generateOfflineWallpaper(
                 val shapePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = palettes[random.nextInt(3)]
                     alpha = 45 + random.nextInt(75)
-                    style = Paint.Style.STROKE
+                    this.setStyle(Paint.Style.STROKE)
                     strokeWidth = width * 0.008f
                 }
                 val radius = width * (0.07f + random.nextFloat() * 0.18f)
