@@ -242,13 +242,14 @@ private fun MiraApp(activity: MainActivity) {
         val index = favoriteItems.indexOfFirst { it.id == item.id && it.source == item.source }
         if (index >= 0) favoriteItems.removeAt(index) else favoriteItems.add(item)
     }
-    val downloadImage: (WallpaperItem) -> Unit = { item ->
+    val downloadImage: (WallpaperItem, String) -> Unit = { item, quality ->
         try {
+            val url = if (quality == "720p") item.imageUrl else item.originalUrl
             val safeName = item.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifBlank { "MIRA_Wallpaper" }
-            val request = android.app.DownloadManager.Request(android.net.Uri.parse(item.imageUrl))
-                .setTitle(item.title).setDescription("MIRA Wallpapers")
+            val request = android.app.DownloadManager.Request(android.net.Uri.parse(url))
+                .setTitle("${item.title} • $quality").setDescription("MIRA Wallpapers")
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName.jpg")
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName-$quality.jpg")
             (activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(request)
         } catch (_: Exception) { }
     }
@@ -304,7 +305,7 @@ private fun MiraApp(activity: MainActivity) {
                                 search = term
                                 if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
                             }
-                            2 -> FavoritesScreen(favoriteItems, toggleFavorite, downloadImage, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            2 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
                                 dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
                                 fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
@@ -420,6 +421,7 @@ private fun WallpaperViewer(
     onDownload: (WallpaperItem, String) -> Unit, accent: Color
 ) {
     val pager = rememberPagerState(initialPage = startIndex, pageCount = { images.size })
+    val context = LocalContext.current
     var showQuality by remember { mutableStateOf(false) }
     var showSchedule by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
@@ -475,8 +477,34 @@ private fun WallpaperViewer(
                 }
             }
         } },
-        confirmButton = { TextButton(onClick = { scheduleWallpaper(androidx.compose.ui.platform.LocalContext.current, current, days); showSchedule = false }) { Text("تفعيل الجدولة") } },
+        confirmButton = { TextButton(onClick = { scheduleWallpaper(context, current, days); showSchedule = false }) { Text("تفعيل الجدولة") } },
         dismissButton = { TextButton(onClick = { showSchedule = false }) { Text("إلغاء") } })
+}
+
+
+private fun scheduleWallpaper(context: Context, item: WallpaperItem, days: Int) {
+    val data = Data.Builder().putString("image_url", item.originalUrl).build()
+    val request = PeriodicWorkRequestBuilder<WallpaperScheduleWorker>(days.toLong(), TimeUnit.DAYS)
+        .setInputData(data)
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+        .build()
+    WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        "mira_wallpaper_schedule", ExistingPeriodicWorkPolicy.UPDATE, request
+    )
+}
+
+class WallpaperScheduleWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val url = inputData.getString("image_url") ?: return Result.failure()
+        return try {
+            val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                java.net.URL(url).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+            } ?: return Result.retry()
+            WallpaperManager.getInstance(applicationContext).setBitmap(bitmap)
+            bitmap.recycle()
+            Result.success()
+        } catch (_: Exception) { Result.retry() }
+    }
 }
 
 @Composable
