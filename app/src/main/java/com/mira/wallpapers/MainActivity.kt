@@ -202,7 +202,8 @@ internal object WallpaperRepository {
                 "Openverse" to { searchOpenverse(englishTerm, page) },
                 "Art Institute" to { searchArtInstitute(englishTerm, page) },
                 "The Met" to { searchMet(englishTerm, page) },
-                "Cleveland Museum" to { searchClevelandMuseum(englishTerm, page) }
+                "Cleveland Museum" to { searchClevelandMuseum(englishTerm, page) },
+                "Library of Congress" to { searchLibraryOfCongress(englishTerm, page) }
             )
             val selected = if (source == "الكل") providers else providers.filter { it.first == source }
             val responses = coroutineScope {
@@ -226,7 +227,7 @@ internal object WallpaperRepository {
                     "Openverse", "Art Institute" -> 30
                     "NASA" -> 15
                     "The Met" -> 8
-                    "Cleveland Museum" -> 30
+                    "Cleveland Museum", "Library of Congress" -> 30
                     else -> Int.MAX_VALUE
                 }
             }
@@ -334,6 +335,43 @@ internal object WallpaperRepository {
                 item.safeString("url").ifBlank { "https://www.clevelandart.org/" },
                 web.optString("width").toIntOrNull() ?: 0,
                 web.optString("height").toIntOrNull() ?: 0
+            )
+        }
+    }
+
+
+    private fun searchLibraryOfCongress(query: String, page: Int): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val json = request("https://www.loc.gov/photos/?q=$encoded&fo=json&c=30&sp=${page + 1}&at=results")
+        val results = json.optJSONArray("results") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { index ->
+            val item = results.optJSONObject(index) ?: return@mapNotNull null
+            val imageUrls = item.optJSONArray("image_url") ?: return@mapNotNull null
+            if (imageUrls.length() == 0) return@mapNotNull null
+            val rightsArray = item.optJSONArray("rights")
+            val rightsText = buildList {
+                add(item.safeString("rights"))
+                add(item.safeString("rights_information"))
+                add(item.safeString("rights_advisory"))
+                if (rightsArray != null) for (i in 0 until rightsArray.length()) add(rightsArray.optString(i))
+            }.joinToString(" ").lowercase()
+            val reusable = rightsText.contains("public domain") ||
+                rightsText.contains("no known restrictions") ||
+                rightsText.contains("no known copyright")
+            if (!reusable || item.optBoolean("access_restricted", false)) return@mapNotNull null
+            val largest = imageUrls.optString(imageUrls.length() - 1)
+            val original = secureImageUrl(largest.substringBefore("#"))
+            if (!original.startsWith("https://")) return@mapNotNull null
+            val dimensions = Regex("#h=(\\d+)&w=(\\d+)").find(largest)
+            val height = dimensions?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val width = dimensions?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
+            WallpaperItem(
+                item.safeString("id").substringAfterLast("/").ifBlank { index.toString() },
+                item.safeString("title").ifBlank { "Library of Congress image" },
+                original, "Library of Congress", original,
+                "Library of Congress • Public domain / no known restrictions",
+                item.safeString("url").ifBlank { "https://www.loc.gov/" },
+                item.safeString("url"), width, height
             )
         }
     }
@@ -1054,7 +1092,7 @@ private fun DiscoverScreen(
                     .padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met", "Cleveland Museum").forEach { platform ->
+                listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met", "Cleveland Museum", "Library of Congress").forEach { platform ->
                     FilterChip(selected = source == platform, onClick = { onSource(platform) },
                         label = { Text(if (platform == "الكل") "جميع المنصات" else platform) })
                 }
@@ -1247,7 +1285,8 @@ private fun WallpaperViewer(
                     Text(current.title, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                     Text("${pager.currentPage + 1}/${images.size}", color = Color.White, fontSize = 12.sp)
                 }
-                HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().padding(end = 62.dp)) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val editingCurrent = showEditor && page == pager.currentPage
@@ -1291,6 +1330,34 @@ private fun WallpaperViewer(
                         }
                     }
                 }
+                Surface(
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp),
+                    color = Color(0xD91A2230),
+                    shape = RoundedCornerShape(22.dp),
+                    shadowElevation = 8.dp
+                ) {
+                    Column(
+                        modifier = Modifier.width(56.dp).padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        @Composable
+                        fun SideAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, action: () -> Unit) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconButton(onClick = action, modifier = Modifier.size(42.dp)) {
+                                    Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
+                                }
+                                Text(label, color = Color.White.copy(alpha = .9f), fontSize = 8.sp, maxLines = 1)
+                            }
+                        }
+                        SideAction(Icons.Rounded.FavoriteBorder, "مفضلة") { onFavorite(current) }
+                        SideAction(Icons.Rounded.Download, "تحميل") { showQuality = true }
+                        SideAction(Icons.Rounded.Schedule, "جدولة") { showSchedule = true }
+                        SideAction(Icons.Rounded.Tune, "تعديل") { showEditor = !showEditor }
+                        SideAction(Icons.Rounded.Wallpaper, "تعيين") { showApplyTarget = true }
+                    }
+                }
+                }
                 Text("${current.source} • اسحب يميناً ويساراً لتقليب الصور", color = Color.LightGray, fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp), textAlign = TextAlign.Center)
                 if (current.attribution.isNotBlank()) {
@@ -1329,28 +1396,7 @@ private fun WallpaperViewer(
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الصورة المعدلة") }
                 }
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                        .navigationBarsPadding().padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { onFavorite(current) }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.FavoriteBorder, null); Text("مفضلة", fontSize = 9.sp, maxLines = 1) }
-                    }
-                    TextButton(onClick = { showQuality = true }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Download, null); Text("تحميل", fontSize = 9.sp, maxLines = 1) }
-                    }
-                    TextButton(onClick = { showSchedule = true }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Schedule, null); Text("جدولة", fontSize = 9.sp, maxLines = 1) }
-                    }
-                    TextButton(onClick = { showEditor = !showEditor }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Tune, null); Text("تعديل", fontSize = 9.sp, maxLines = 1) }
-                    }
-                    TextButton(onClick = { showApplyTarget = true }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين", fontSize = 9.sp, maxLines = 1) }
-                    }
-                }
+                Spacer(Modifier.navigationBarsPadding().height(2.dp))
             }
         }
     }
@@ -1706,7 +1752,7 @@ private fun SettingsScreen(
         }
         Spacer(Modifier.height(18.dp))
         Text("مصادر الصور المدمجة", color = text, fontWeight = FontWeight.Bold)
-        Text("Wikimedia Commons وNASA وOpenverse وArt Institute of Chicago وThe Met وCleveland Museum of Art. جميعها مصادر مجانية بلا مفتاح API في هذا التطبيق. صور متحف كليفلاند المختارة CC0، ونتائج Openverse تُفلتر حسب الترخيص التجاري المتاح.", color = secondary, fontSize = 12.sp)
+        Text("Wikimedia Commons وNASA وOpenverse وArt Institute of Chicago وThe Met وCleveland Museum of Art وLibrary of Congress. جميعها مصادر يمكن البحث فيها دون مفتاح API. نعرض من مكتبة الكونغرس الصور التي توضح بياناتها أنها ملكية عامة أو لا توجد قيود معروفة عليها، مع إبقاء بيانات المصدر.", color = secondary, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }
