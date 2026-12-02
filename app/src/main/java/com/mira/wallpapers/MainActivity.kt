@@ -148,16 +148,23 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
     }
 }
 
-private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl)
+private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "")
 
 private object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val term = query.trim().ifBlank { "nature" }
             // Keep providers isolated: one unavailable API must not hide the other provider's results.
-            val commons = if (source == "NASA") emptyList() else runCatching { searchCommons(term) }.getOrDefault(emptyList())
-            val nasa = if (source == "Wikimedia") emptyList() else runCatching { searchNasa(term) }.getOrDefault(emptyList())
-            (commons + nasa).distinctBy { it.source + ":" + it.id }
+            val providers = listOf(
+                "Wikimedia" to { searchCommons(term) },
+                "NASA" to { searchNasa(term) },
+                "Openverse" to { searchOpenverse(term) },
+                "Art Institute" to { searchArtInstitute(term) },
+                "The Met" to { searchMet(term) }
+            )
+            val selected = if (source == "الكل") providers else providers.filter { it.first == source }
+            selected.flatMap { (_, searcher) -> runCatching { searcher() }.getOrDefault(emptyList()) }
+                .distinctBy { it.source + ":" + it.id }
         }
 
     private fun request(url: String): org.json.JSONObject {
@@ -193,6 +200,60 @@ private object WallpaperRepository {
             if (image.startsWith("https://")) {
                 result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", original)
             }
+        }
+        return result
+    }
+
+    private fun searchOpenverse(query: String): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val json = request("https://api.openverse.org/v1/images/?q=$encoded&license_type=commercial&mature=false&page_size=30")
+        val results = json.optJSONArray("results") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { i ->
+            val item = results.optJSONObject(i) ?: return@mapNotNull null
+            val image = item.optString("thumbnail").ifBlank { item.optString("url") }
+            if (!image.startsWith("https://")) return@mapNotNull null
+            WallpaperItem(
+                item.optString("id", i.toString()), item.optString("title").ifBlank { "Openverse image" },
+                image, "Openverse", item.optString("url").ifBlank { image },
+                item.optString("attribution").ifBlank { item.optString("creator") + " • " + item.optString("license") },
+                item.optString("license_url")
+            )
+        }
+    }
+
+    private fun searchArtInstitute(query: String): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val fields = "id,title,image_id,artist_title,is_public_domain"
+        val json = request("https://api.artic.edu/api/v1/artworks/search?q=$encoded&query[term][is_public_domain]=true&limit=30&fields=$fields")
+        val results = json.optJSONArray("data") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { i ->
+            val item = results.optJSONObject(i) ?: return@mapNotNull null
+            val imageId = item.optString("image_id")
+            if (imageId.isBlank() || !item.optBoolean("is_public_domain", false)) return@mapNotNull null
+            val image = "https://www.artic.edu/iiif/2/$imageId/full/1200,/0/default.jpg"
+            WallpaperItem(item.optString("id"), item.optString("title", "Artwork"), image, "Art Institute", image,
+                item.optString("artist_title").ifBlank { "Public domain • Art Institute of Chicago" },
+                "https://creativecommons.org/publicdomain/zero/1.0/")
+        }
+    }
+
+    private fun searchMet(query: String): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val search = request("https://collectionapi.metmuseum.org/public/collection/v1.1/search?q=$encoded&hasImages=true&isPublicDomain=true&limit=12")
+        val ids = search.optJSONArray("objectIDs") ?: return emptyList()
+        val result = mutableListOf<WallpaperItem>()
+        for (i in 0 until minOf(ids.length(), 8)) {
+            val id = ids.optInt(i)
+            val item = runCatching {
+                request("https://collectionapi.metmuseum.org/public/collection/v1/objects/$id")
+            }.getOrNull() ?: continue
+            if (!item.optBoolean("isPublicDomain", false)) continue
+            val image = item.optString("primaryImage")
+            if (!image.startsWith("https://")) continue
+            result += WallpaperItem(id.toString(), item.optString("title", "Met collection"), 
+                item.optString("primaryImageSmall").ifBlank { image }, "The Met", image,
+                item.optString("artistDisplay").ifBlank { "Public domain • The Metropolitan Museum of Art" },
+                "https://creativecommons.org/publicdomain/zero/1.0/")
         }
         return result
     }
@@ -399,7 +460,7 @@ private fun DiscoverScreen(
         stickyHeader {
             Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .97f)).padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("الكل", "Wikimedia", "NASA").forEach { platform ->
+                listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met").forEach { platform ->
                     FilterChip(selected = source == platform, onClick = { onSource(platform) },
                         label = { Text(if (platform == "الكل") "جميع المنصات" else platform) })
                 }
@@ -755,8 +816,8 @@ private fun SettingsScreen(
             }
         }
         Spacer(Modifier.height(18.dp))
-        Text("مصادر الصور المتاحة حالياً", color = text, fontWeight = FontWeight.Bold)
-        Text("Wikimedia Commons وNASA Images API — دون تسجيل دخول أو مفتاح API.", color = secondary, fontSize = 12.sp)
+        Text("مصادر الصور المدمجة", color = text, fontWeight = FontWeight.Bold)
+        Text("Wikimedia Commons وNASA وOpenverse وArt Institute of Chicago وThe Met. المصادر العامة تعمل دون مفتاح API، وتُفلتر النتائج حسب الترخيص أو الملكية العامة حيثما أمكن.", color = secondary, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }
