@@ -596,20 +596,30 @@ private fun DiscoverScreen(
         images = WallpaperRepository.search(search.ifBlank { "nature" }, source)
         loading = false
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp)) {
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp)
+    ) {
         item {
-            MiraBrandHeader(accent, theme.accent2, text)
-            Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text("صور من مكتبات مجانية متعددة في مكان واحد", color = secondary, fontSize = 12.sp)
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
-            Spacer(Modifier.height(10.dp))
+            Column(Modifier.fillMaxWidth()) {
+                MiraBrandHeader(accent, theme.accent2, text)
+                Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                Text("صور من مكتبات مجانية متعددة في مكان واحد", color = secondary, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
+                Spacer(Modifier.height(10.dp))
+            }
         }
         item {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .97f)).padding(vertical = 7.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = .97f))
+                    .padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met").forEach { platform ->
                     FilterChip(selected = source == platform, onClick = { onSource(platform) },
                         label = { Text(if (platform == "الكل") "جميع المنصات" else platform) })
@@ -617,13 +627,14 @@ private fun DiscoverScreen(
             }
         }
         item {
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("الصور المتاحة", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Spacer(Modifier.weight(1f))
-                Text(if (loading) "جارٍ البحث..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("الصور المتاحة", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(if (loading) "جارٍ البحث..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+                }
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
         }
         if (loading && images.isEmpty()) {
             item { Box(Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) } }
@@ -726,8 +737,11 @@ private fun WallpaperViewer(
     var brightness by remember { mutableFloatStateOf(1f) }
     val current = images[pager.currentPage]
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF05070D)) {
-            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars).padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 10.dp)) {
+        Surface(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            color = Color(0xFF05070D)
+        ) {
+            Column(Modifier.fillMaxSize().padding(start = 12.dp, top = 8.dp, end = 12.dp, bottom = 14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
                     Text(current.title, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
@@ -767,7 +781,11 @@ private fun WallpaperViewer(
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الصورة المعدلة") }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     TextButton(onClick = { onFavorite(current) }) { Icon(Icons.Rounded.FavoriteBorder, null); Text("مفضلة") }
                     TextButton(onClick = { showQuality = true }) { Icon(Icons.Rounded.Download, null); Text("تحميل") }
                     TextButton(onClick = { showSchedule = true }) { Icon(Icons.Rounded.Schedule, null); Text("جدولة") }
