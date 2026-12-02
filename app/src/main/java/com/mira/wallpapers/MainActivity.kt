@@ -243,7 +243,7 @@ internal object WallpaperRepository {
 
     private fun searchCommons(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&gsroffset=${page * 50}&prop=imageinfo&iiprop=url|size&iiurlwidth=1000"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&gsroffset=${page * 50}&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=1000"
         val pages = request(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val result = mutableListOf<WallpaperItem>()
         val keys = pages.keys()
