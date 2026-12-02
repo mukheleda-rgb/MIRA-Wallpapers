@@ -31,6 +31,7 @@ internal class DiscoverViewModel : ViewModel() {
     }
 
     private var job: Job? = null
+    private var moreJob: Job? = null
     private var activeKey: String? = null
 
     fun load(query: String, source: String, force: Boolean = false) {
@@ -39,6 +40,8 @@ internal class DiscoverViewModel : ViewModel() {
         if (!force && key == activeKey) return
         activeKey = key
         job?.cancel()
+        moreJob?.cancel()
+        moreJob = null
 
         val cached = if (force) null else cache[key]
         if (cached != null) {
@@ -77,12 +80,17 @@ internal class DiscoverViewModel : ViewModel() {
         val current = _state.value
         if (current.loading || current.loadingMore || !current.hasMore) return
         val term = query.trim().ifBlank { "nature" }
+        val key = source + "|" + term.lowercase()
+        if (key != activeKey) return
         val nextPage = current.page + 1
         _state.value = current.copy(loadingMore = true)
-        viewModelScope.launch {
+        moreJob?.cancel()
+        moreJob = viewModelScope.launch {
             try {
                 val outcome = WallpaperRepository.searchDetailed(term, source, nextPage)
-                val merged = (current.items + outcome.items)
+                if (activeKey != key) return@launch
+                val latest = _state.value
+                val merged = (latest.items + outcome.items)
                     .distinctBy { it.source + ":" + it.id }
                 val result = DiscoverUiState(
                     items = merged,
@@ -94,10 +102,11 @@ internal class DiscoverViewModel : ViewModel() {
                     page = nextPage
                 )
                 _state.value = result
+                if (outcome.failures.isEmpty() && merged.isNotEmpty()) cache[key] = result
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                _state.value = _state.value.copy(
+                if (activeKey == key) _state.value = _state.value.copy(
                     loadingMore = false,
                     failures = _state.value.failures + ("تحميل المزيد" to (error.message ?: "تعذر تحميل المزيد"))
                 )
