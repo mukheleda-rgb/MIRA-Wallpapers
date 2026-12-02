@@ -10,6 +10,25 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.RadioButton
+import androidx.work.Constraints
+import androidx.work.NetworkType
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import androidx.work.Data
+import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -93,7 +112,7 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
                     val path = androidx.compose.ui.graphics.Path()
                     for (i in 0..80) {
                         val x = w * i / 80f
-                        val y = h * (.50f + .12f * kotlin.math.sin((i / 80f * 6.28f * 2f) + phase * 6.28f + n * .9f))
+                        val y = h * (.50f + .12f * kotlin.math.sin(((i / 80f * 6.28f * 2f) + phase * 6.28f + n * .9f).toDouble()).toFloat())
                         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
                     }
                     drawPath(path, if (n % 2 == 0) accent.copy(alpha = .30f) else accent2.copy(alpha = .24f),
@@ -102,7 +121,7 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
                 repeat(38) { i ->
                     val x = ((i * 47f + phase * w * (if (i % 2 == 0) 1f else -1f)) % w + w) % w
                     val y = h * (.12f + ((i * 29) % 73) / 100f)
-                    val fade = (0.10f + .48f * kotlin.math.abs(kotlin.math.sin(phase * 6.28f + i))).coerceIn(.08f, .58f)
+                    val fade = (0.10f + .48f * kotlin.math.abs(kotlin.math.sin((phase * 6.28f + i).toDouble()).toFloat())).coerceIn(.08f, .58f)
                     drawCircle(if (i % 2 == 0) accent.copy(alpha = fade) else accent2.copy(alpha = fade),
                         radius = (1.0f + (i % 3)) * density, center = androidx.compose.ui.geometry.Offset(x, y))
                 }
