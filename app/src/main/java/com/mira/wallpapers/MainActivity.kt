@@ -1331,11 +1331,13 @@ private fun WallpaperViewer(
                             modifier = frameModifier.clip(RoundedCornerShape(4.dp)).graphicsLayer {
                                 val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                                 alpha = 1f - distance * .28f
-                                scaleX = 1f - distance * .075f
-                                scaleY = 1f - distance * .075f
-                                translationX = size.width * pageOffset * .10f
+                                val zoom = if (page == pager.currentPage) zoomScale else 1f
+                                scaleX = (1f - distance * .075f) * zoom
+                                scaleY = (1f - distance * .075f) * zoom
+                                translationX = size.width * pageOffset * .10f + if (page == pager.currentPage) zoomOffset.x else 0f
+                                translationY = if (page == pager.currentPage) zoomOffset.y else 0f
                                 rotationZ = if (editingCurrent) rotation else 0f
-                            },
+                            }.transformable(state = transformState, canPan = { zoomScale > 1.01f }),
                             contentScale = if (previewRatio > 0f) ContentScale.Crop else ContentScale.Fit,
                             colorFilter = previewColor,
                             darkSurface = Color(0xFF111722))
