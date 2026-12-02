@@ -14,7 +14,10 @@ internal data class DiscoverUiState(
     val items: List<WallpaperItem> = emptyList(),
     val loading: Boolean = false,
     val failures: Map<String, String> = emptyMap(),
-    val searched: Boolean = false
+    val searched: Boolean = false,
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val page: Int = 0
 )
 
 internal class DiscoverViewModel : ViewModel() {
@@ -28,6 +31,7 @@ internal class DiscoverViewModel : ViewModel() {
     }
 
     private var job: Job? = null
+    private var moreJob: Job? = null
     private var activeKey: String? = null
 
     fun load(query: String, source: String, force: Boolean = false) {
@@ -36,6 +40,8 @@ internal class DiscoverViewModel : ViewModel() {
         if (!force && key == activeKey) return
         activeKey = key
         job?.cancel()
+        moreJob?.cancel()
+        moreJob = null
 
         val cached = if (force) null else cache[key]
         if (cached != null) {
@@ -52,7 +58,9 @@ internal class DiscoverViewModel : ViewModel() {
                     items = outcome.items,
                     loading = false,
                     failures = outcome.failures,
-                    searched = true
+                    searched = true,
+                    hasMore = outcome.hasMore,
+                    page = 0
                 )
                 if (outcome.failures.isEmpty() && outcome.items.isNotEmpty()) cache[key] = result
                 _state.value = result
@@ -63,6 +71,44 @@ internal class DiscoverViewModel : ViewModel() {
                     loading = false,
                     failures = mapOf("الاتصال" to (error.message ?: "تعذر تحميل الصور")),
                     searched = true
+                )
+            }
+        }
+    }
+
+    fun loadMore(query: String, source: String) {
+        val current = _state.value
+        if (current.loading || current.loadingMore || !current.hasMore) return
+        val term = query.trim().ifBlank { "nature" }
+        val key = source + "|" + term.lowercase()
+        if (key != activeKey) return
+        val nextPage = current.page + 1
+        _state.value = current.copy(loadingMore = true)
+        moreJob?.cancel()
+        moreJob = viewModelScope.launch {
+            try {
+                val outcome = WallpaperRepository.searchDetailed(term, source, nextPage)
+                if (activeKey != key) return@launch
+                val latest = _state.value
+                val merged = (latest.items + outcome.items)
+                    .distinctBy { it.source + ":" + it.id }
+                val result = DiscoverUiState(
+                    items = merged,
+                    loading = false,
+                    failures = outcome.failures,
+                    searched = true,
+                    loadingMore = false,
+                    hasMore = outcome.hasMore,
+                    page = nextPage
+                )
+                _state.value = result
+                if (outcome.failures.isEmpty() && merged.isNotEmpty()) cache[key] = result
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (activeKey == key) _state.value = _state.value.copy(
+                    loadingMore = false,
+                    failures = _state.value.failures + ("تحميل المزيد" to (error.message ?: "تعذر تحميل المزيد"))
                 )
             }
         }
