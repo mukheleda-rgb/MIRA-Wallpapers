@@ -1738,7 +1738,7 @@ private fun FavoritesScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(items, key = { it.id + it.source }) { item ->
                     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current))) {
-                        MiraWallpaperImage(url = item.imageUrl, description = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop, darkSurface = surface)
+                        MiraWallpaperImage(url = item.imageUrl, description = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop, darkSurface = surface, fallbackUrl = item.originalUrl)
                         Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
