@@ -173,8 +173,14 @@ internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: 
 private fun org.json.JSONObject.safeString(key: String): String =
     if (isNull(key)) "" else optString(key).takeUnless { it == "null" }.orEmpty()
 
-private fun secureImageUrl(value: String): String =
-    if (value.startsWith("http://", ignoreCase = true)) "https://" + value.removePrefix("http://") else value
+private fun secureImageUrl(value: String): String {
+    val clean = value.trim()
+    return when {
+        clean.startsWith("//") -> "https:$clean"
+        clean.startsWith("http://", ignoreCase = true) -> "https://" + clean.substringAfter("://")
+        else -> clean
+    }
+}
 
 internal object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> = searchDetailed(query, source, 0).items
@@ -760,17 +766,33 @@ private fun MiraApp(activity: MainActivity) {
         try {
             val url = if (quality == "720p") item.imageUrl else item.originalUrl
             val safeName = item.title.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").trim('_').take(60).ifBlank { "MIRA_Wallpaper" }
+            val referer = when (item.source) {
+                "Wikimedia Commons" -> "https://commons.wikimedia.org/"
+                "NASA" -> "https://images.nasa.gov/"
+                "Openverse" -> "https://openverse.org/"
+                "Art Institute" -> "https://www.artic.edu/"
+                "The Met" -> "https://www.metmuseum.org/"
+                "Cleveland Museum" -> "https://www.clevelandart.org/"
+                "Library of Congress" -> "https://www.loc.gov/"
+                else -> item.viewUrl
+            }
+            val extension = android.net.Uri.parse(url).lastPathSegment?.substringAfterLast('.', "")?.lowercase()
+                ?.takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
             val request = android.app.DownloadManager.Request(android.net.Uri.parse(url))
                 .setTitle("${item.title} • $quality").setDescription("MIRA Wallpapers")
-                .addRequestHeader("User-Agent", "MIRA-Wallpapers/1.2 (Android; image download)")
+                .addRequestHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0 Mobile Safari/537.36")
+                .addRequestHeader("Referer", referer)
+                .addRequestHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName-$quality.jpg")
+                .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName-$quality.$extension")
             val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
             val downloadId = manager.enqueue(request)
             downloadRecords.removeAll { it.id == downloadId }
             downloadRecords.add(0, DownloadRecord(downloadId, item.title, url, quality, item.source, item.width, item.height))
             persistDownloads()
-        } catch (_: Exception) { }
+        } catch (error: Exception) {
+            Toast.makeText(activity, "تعذر بدء التنزيل: ${error.message ?: "تحقق من الاتصال"}", Toast.LENGTH_LONG).show()
+        }
     }
 
     BackHandler {
@@ -1070,7 +1092,7 @@ private fun DiscoverScreen(
                 Spacer(Modifier.height(10.dp))
                 Text("أنواع الخلفيات", color = secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    listOf(
+                    (listOf("الكل" to "wallpaper") + listOf(
                         "Sci-Fi" to "science fiction concept art",
                         "أنمي" to "anime illustration wallpaper",
                         "Abstract" to "abstract digital art",
@@ -1080,9 +1102,9 @@ private fun DiscoverScreen(
                         "Cyberpunk" to "cyberpunk city art",
                         "فانتازيا" to "fantasy illustration",
                         "طبيعة سينمائية" to "cinematic edited nature photography"
-                    ).forEach { (label, query) ->
-                        FilterChip(selected = search.equals(query, ignoreCase = true), onClick = { onSearch(query) },
-                            label = { Text(label, fontSize = 10.sp) })
+                    )).forEach { (label, query) ->
+                        FilterChip(selected = if (label == "الكل") search.isBlank() || search == "wallpaper" else search.equals(query, ignoreCase = true),
+                            onClick = { onSearch(query) }, label = { Text(label, fontSize = 10.sp) })
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -1153,7 +1175,8 @@ private fun DiscoverScreen(
                                     onLongClick = { menuItem = item }
                                 )) {
                                 MiraWallpaperImage(url = item.imageUrl, description = item.title,
-                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop, darkSurface = surface)
+                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop,
+                                    darkSurface = surface, fallbackUrl = item.originalUrl)
                                 Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
@@ -1241,13 +1264,14 @@ private fun DiscoverScreen(
 private fun ViewerSideAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    scale: Float = 1f,
     action: () -> Unit
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = action, modifier = Modifier.size(42.dp)) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(21.dp))
+        IconButton(onClick = action, modifier = Modifier.size((42f * scale).dp)) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size((21f * scale).dp))
         }
-        Text(label, color = Color.White.copy(alpha = .9f), fontSize = 8.sp, maxLines = 1)
+        Text(label, color = Color.White.copy(alpha = .9f), fontSize = (8f * scale).sp, maxLines = 1)
     }
 }
 
@@ -1291,6 +1315,21 @@ private fun WallpaperViewer(
     var cropRatio by rememberSaveable { mutableStateOf("الأصلية") }
     var imageFilter by rememberSaveable { mutableStateOf("طبيعي") }
     var overlayText by rememberSaveable { mutableStateOf("") }
+    var freeCropRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)) }
+    var freeCropStart by remember { mutableStateOf(androidx.compose.ui.geometry.Offset(.08f, .08f)) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var toolbarScale by rememberSaveable { mutableFloatStateOf(1f) }
+    var toolbarOffset by remember { mutableStateOf(androidx.compose.ui.unit.IntOffset.Zero) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val nextScale = (zoomScale * zoomChange).coerceIn(1f, 5f)
+        zoomScale = nextScale
+        zoomOffset = if (nextScale <= 1f) androidx.compose.ui.geometry.Offset.Zero else zoomOffset + panChange
+    }
+    LaunchedEffect(pager.currentPage) {
+        zoomScale = 1f
+        zoomOffset = androidx.compose.ui.geometry.Offset.Zero
+    }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
@@ -1303,7 +1342,7 @@ private fun WallpaperViewer(
                     Text("${pager.currentPage + 1}/${images.size}", color = Color.White, fontSize = 12.sp)
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().padding(end = 62.dp)) { page ->
+                HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         val editingCurrent = showEditor && page == pager.currentPage
@@ -1331,14 +1370,53 @@ private fun WallpaperViewer(
                             modifier = frameModifier.clip(RoundedCornerShape(4.dp)).graphicsLayer {
                                 val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                                 alpha = 1f - distance * .28f
-                                scaleX = 1f - distance * .075f
-                                scaleY = 1f - distance * .075f
-                                translationX = size.width * pageOffset * .10f
+                                val zoom = if (page == pager.currentPage) zoomScale else 1f
+                                scaleX = (1f - distance * .075f) * zoom
+                                scaleY = (1f - distance * .075f) * zoom
+                                translationX = size.width * pageOffset * .10f + if (page == pager.currentPage) zoomOffset.x else 0f
+                                translationY = if (page == pager.currentPage) zoomOffset.y else 0f
                                 rotationZ = if (editingCurrent) rotation else 0f
-                            },
+                            }.transformable(state = transformState, canPan = { zoomScale > 1.01f }),
                             contentScale = if (previewRatio > 0f) ContentScale.Crop else ContentScale.Fit,
                             colorFilter = previewColor,
-                            darkSurface = Color(0xFF111722))
+                            darkSurface = Color(0xFF111722),
+                            fallbackUrl = images[page].originalUrl)
+                        if (editingCurrent && cropRatio == "حر") {
+                            Canvas(
+                                Modifier.fillMaxSize().pointerInput(page, cropRatio) {
+                                    detectDragGestures(
+                                        onDragStart = { point ->
+                                            val x = (point.x / size.width).coerceIn(0f, 1f)
+                                            val y = (point.y / size.height).coerceIn(0f, 1f)
+                                            freeCropStart = androidx.compose.ui.geometry.Offset(x, y)
+                                            freeCropRect = androidx.compose.ui.geometry.Rect(x, y, x, y)
+                                        },
+                                        onDrag = { change, _ ->
+                                            change.consume()
+                                            val x = (change.position.x / size.width).coerceIn(0f, 1f)
+                                            val y = (change.position.y / size.height).coerceIn(0f, 1f)
+                                            freeCropRect = androidx.compose.ui.geometry.Rect(
+                                                minOf(freeCropStart.x, x), minOf(freeCropStart.y, y),
+                                                maxOf(freeCropStart.x, x), maxOf(freeCropStart.y, y)
+                                            )
+                                        }
+                                    )
+                                }
+                            ) {
+                                val l = freeCropRect.left * size.width
+                                val t = freeCropRect.top * size.height
+                                val r = freeCropRect.right * size.width
+                                val b = freeCropRect.bottom * size.height
+                                val shade = Color.Black.copy(alpha = .48f)
+                                drawRect(shade, size = androidx.compose.ui.geometry.Size(size.width, t.coerceAtLeast(0f)))
+                                drawRect(shade, topLeft = androidx.compose.ui.geometry.Offset(0f, b), size = androidx.compose.ui.geometry.Size(size.width, (size.height - b).coerceAtLeast(0f)))
+                                drawRect(shade, topLeft = androidx.compose.ui.geometry.Offset(0f, t), size = androidx.compose.ui.geometry.Size(l.coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+                                drawRect(shade, topLeft = androidx.compose.ui.geometry.Offset(r, t), size = androidx.compose.ui.geometry.Size((size.width - r).coerceAtLeast(0f), (b - t).coerceAtLeast(0f)))
+                                drawRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(l, t),
+                                    size = androidx.compose.ui.geometry.Size((r - l).coerceAtLeast(1f), (b - t).coerceAtLeast(1f)),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                            }
+                        }
                         if (editingCurrent && overlayText.isNotBlank()) {
                             Text(overlayText, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
@@ -1348,21 +1426,39 @@ private fun WallpaperViewer(
                     }
                 }
                 Surface(
-                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp),
+                    modifier = Modifier.align(Alignment.CenterEnd).offset { toolbarOffset }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                toolbarOffset = androidx.compose.ui.unit.IntOffset(
+                                    (toolbarOffset.x + drag.x.toInt()).coerceIn(-260, 24),
+                                    (toolbarOffset.y + drag.y.toInt()).coerceIn(-520, 520)
+                                )
+                            }
+                        },
                     color = Color(0xD91A2230),
                     shape = RoundedCornerShape(22.dp),
                     shadowElevation = 8.dp
                 ) {
                     Column(
-                        modifier = Modifier.width(56.dp).padding(vertical = 7.dp),
+                        modifier = Modifier.width((56f * toolbarScale).dp).padding(vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        ViewerSideAction(Icons.Rounded.FavoriteBorder, "مفضلة") { onFavorite(current) }
-                        ViewerSideAction(Icons.Rounded.Download, "تحميل") { showQuality = true }
-                        ViewerSideAction(Icons.Rounded.Schedule, "جدولة") { showSchedule = true }
-                        ViewerSideAction(Icons.Rounded.Tune, "تعديل") { showEditor = !showEditor }
-                        ViewerSideAction(Icons.Rounded.Wallpaper, "تعيين") { showApplyTarget = true }
+                        Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { toolbarScale = (toolbarScale - .15f).coerceIn(.65f, 1.5f) }, modifier = Modifier.size((25f * toolbarScale).dp)) {
+                                Icon(Icons.Rounded.Remove, "تصغير الأزرار", tint = Color.White, modifier = Modifier.size((15f * toolbarScale).dp))
+                            }
+                            Icon(Icons.Rounded.OpenWith, "اسحب لنقل شريط التحكم", tint = Color.White.copy(alpha = .75f), modifier = Modifier.size((15f * toolbarScale).dp))
+                            IconButton(onClick = { toolbarScale = (toolbarScale + .15f).coerceIn(.65f, 1.5f) }, modifier = Modifier.size((25f * toolbarScale).dp)) {
+                                Icon(Icons.Rounded.Add, "تكبير الأزرار", tint = Color.White, modifier = Modifier.size((15f * toolbarScale).dp))
+                            }
+                        }
+                        ViewerSideAction(Icons.Rounded.FavoriteBorder, "مفضلة", toolbarScale) { onFavorite(current) }
+                        ViewerSideAction(Icons.Rounded.Download, "تحميل", toolbarScale) { showQuality = true }
+                        ViewerSideAction(Icons.Rounded.Schedule, "جدولة", toolbarScale) { showSchedule = true }
+                        ViewerSideAction(Icons.Rounded.Tune, "تعديل", toolbarScale) { showEditor = !showEditor }
+                        ViewerSideAction(Icons.Rounded.Wallpaper, "تعيين", toolbarScale) { showApplyTarget = true }
                     }
                 }
                 }
@@ -1379,10 +1475,14 @@ private fun WallpaperViewer(
                     Slider(value = brightness, onValueChange = { brightness = it }, valueRange = .5f..1.5f)
                     Text("قص الصورة", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("الأصلية", "9:16", "1:1", "16:9").forEach { ratio ->
-                            FilterChip(selected = cropRatio == ratio, onClick = { cropRatio = ratio }, label = { Text(ratio, fontSize = 10.sp) })
+                        listOf("الأصلية", "9:16", "1:1", "16:9", "حر").forEach { ratio ->
+                            FilterChip(selected = cropRatio == ratio, onClick = {
+                                cropRatio = ratio
+                                if (ratio == "حر") freeCropRect = androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
+                            }, label = { Text(if (ratio == "حر") "قص حر" else ratio, fontSize = 10.sp) })
                         }
                     }
+                    if (cropRatio == "حر") Text("اسحب إصبعك فوق الصورة لتحديد مساحة القص الحرة", color = Color.LightGray, fontSize = 10.sp)
                     Text("الفلاتر", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("طبيعي", "حيوي", "أبيض وأسود", "دافئ", "بارد").forEach { filter ->
@@ -1396,10 +1496,11 @@ private fun WallpaperViewer(
                     TextButton(onClick = {
                         rotation = 0f; brightness = 1f; cropRatio = "الأصلية"
                         imageFilter = "طبيعي"; overlayText = ""
+                        freeCropRect = androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
                     }, modifier = Modifier.align(Alignment.End)) { Text("إعادة ضبط التعديلات") }
                     Button(onClick = {
                         scope.launch {
-                            val saved = saveEditedWallpaper(context, current, rotation, brightness, cropRatio, imageFilter, overlayText)
+                            val saved = saveEditedWallpaper(context, current, rotation, brightness, cropRatio, imageFilter, overlayText, freeCropRect)
                             Toast.makeText(context, if (saved) "تم حفظ الصورة المعدلة في مجلد الصور" else "تعذر حفظ الصورة", Toast.LENGTH_LONG).show()
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الصورة المعدلة") }
@@ -1434,7 +1535,8 @@ private fun WallpaperViewer(
                         if (showEditor) brightness else 1f, wallpaperTarget,
                         if (showEditor) cropRatio else "الأصلية",
                         if (showEditor) imageFilter else "طبيعي",
-                        if (showEditor) overlayText else ""
+                        if (showEditor) overlayText else "",
+                        if (showEditor) freeCropRect else androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
                     )
                     Toast.makeText(context, if (applied) "تم تعيين الخلفية" else "تعذر تعيين الخلفية", Toast.LENGTH_LONG).show()
                 }
@@ -1473,7 +1575,8 @@ private fun WallpaperViewer(
 
 private fun buildEditedBitmap(
     source: Bitmap, rotation: Float, brightness: Float, cropRatio: String,
-    filter: String, overlayText: String
+    filter: String, overlayText: String,
+    freeCropRect: androidx.compose.ui.geometry.Rect = androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
 ): Bitmap {
     val matrix = Matrix().apply { postRotate(rotation) }
     val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
@@ -1488,7 +1591,10 @@ private fun buildEditedBitmap(
         val currentRatio = rotated.width.toFloat() / rotated.height.toFloat()
         val cropWidth: Int
         val cropHeight: Int
-        if (targetRatio <= 0f) {
+        if (cropRatio == "حر") {
+            cropWidth = (rotated.width * (freeCropRect.right - freeCropRect.left).coerceIn(.02f, 1f)).toInt().coerceIn(1, rotated.width)
+            cropHeight = (rotated.height * (freeCropRect.bottom - freeCropRect.top).coerceIn(.02f, 1f)).toInt().coerceIn(1, rotated.height)
+        } else if (targetRatio <= 0f) {
             cropWidth = rotated.width
             cropHeight = rotated.height
         } else if (currentRatio > targetRatio) {
@@ -1498,7 +1604,9 @@ private fun buildEditedBitmap(
             cropWidth = rotated.width
             cropHeight = (cropWidth / targetRatio).toInt().coerceIn(1, rotated.height)
         }
-        cropped = Bitmap.createBitmap(rotated, (rotated.width - cropWidth) / 2, (rotated.height - cropHeight) / 2, cropWidth, cropHeight)
+        val cropX = if (cropRatio == "حر") (rotated.width * freeCropRect.left).toInt().coerceIn(0, rotated.width - cropWidth) else (rotated.width - cropWidth) / 2
+        val cropY = if (cropRatio == "حر") (rotated.height * freeCropRect.top).toInt().coerceIn(0, rotated.height - cropHeight) else (rotated.height - cropHeight) / 2
+        cropped = Bitmap.createBitmap(rotated, cropX, cropY, cropWidth, cropHeight)
         val colorMatrix = ColorMatrix()
         when (filter) {
             "حيوي" -> colorMatrix.setSaturation(1.35f)
@@ -1540,13 +1648,14 @@ private fun buildEditedBitmap(
 
 private suspend fun saveEditedWallpaper(
     context: Context, item: WallpaperItem, rotation: Float, brightness: Float,
-    cropRatio: String, filter: String, overlayText: String
+    cropRatio: String, filter: String, overlayText: String,
+    freeCropRect: androidx.compose.ui.geometry.Rect = androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
 ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     var source: Bitmap? = null
     var output: Bitmap? = null
     try {
         source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
-        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
+        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText, freeCropRect)
         val name = "MIRA_${System.currentTimeMillis()}.jpg"
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
@@ -1571,13 +1680,14 @@ private suspend fun saveEditedWallpaper(
 
 private suspend fun applyWallpaper(
     context: Context, item: WallpaperItem, rotation: Float, brightness: Float, which: Int,
-    cropRatio: String = "الأصلية", filter: String = "طبيعي", overlayText: String = ""
+    cropRatio: String = "الأصلية", filter: String = "طبيعي", overlayText: String = "",
+    freeCropRect: androidx.compose.ui.geometry.Rect = androidx.compose.ui.geometry.Rect(.08f, .08f, .92f, .92f)
 ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     var source: Bitmap? = null
     var output: Bitmap? = null
     try {
         source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
-        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
+        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText, freeCropRect)
         WallpaperManager.getInstance(context).setBitmap(output!!, null, true, which)
         true
     } catch (_: Exception) { false }
@@ -1634,7 +1744,7 @@ private fun FavoritesScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(items, key = { it.id + it.source }) { item ->
                     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current))) {
-                        MiraWallpaperImage(url = item.imageUrl, description = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop, darkSurface = surface)
+                        MiraWallpaperImage(url = item.imageUrl, description = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop, darkSurface = surface, fallbackUrl = item.originalUrl)
                         Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
