@@ -183,16 +183,26 @@ internal object WallpaperRepository {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val term = query.trim().ifBlank { "nature" }
             val englishTerm = when (term.lowercase()) {
-                "طبيعة" -> "nature"; "فضاء" -> "space"; "سيارات" -> "cars"; "بحر" -> "ocean";
+                "طبيعة" -> "nature"; "فضاء" -> "space art nebula"; "سيارات" -> "cars"; "بحر" -> "ocean";
                 "عمارة" -> "architecture"; "حيوانات" -> "wildlife"; "غروب" -> "sunset";
-                "جبال" -> "mountains"; "زهور" -> "flowers"; "مدينة" -> "city"; else -> term
+                "جبال" -> "mountains"; "زهور" -> "flowers"; "مدينة" -> "city";
+                "ساي فاي", "سايفاي", "خيال علمي" -> "science fiction concept art";
+                "انمي", "أنمي" -> "anime illustration";
+                "ابستراكت", "تجريدي", "تجريدية" -> "abstract digital art";
+                "الأرض", "ارض", "كوكب الأرض" -> "planet earth satellite";
+                "فن رقمي", "تصميم رقمي" -> "digital art wallpaper";
+                "سايبربانك" -> "cyberpunk city art";
+                "فانتازيا", "خيال" -> "fantasy illustration";
+                "معدلة", "صور معدلة" -> "cinematic edited photography";
+                else -> term
             }
             val providers: List<Pair<String, suspend () -> List<WallpaperItem>>> = listOf(
-                "Wikimedia" to { searchCommons(term, page) },
+                "Wikimedia" to { searchCommons(englishTerm, page) },
                 "NASA" to { searchNasa(englishTerm, page) },
                 "Openverse" to { searchOpenverse(englishTerm, page) },
                 "Art Institute" to { searchArtInstitute(englishTerm, page) },
-                "The Met" to { searchMet(englishTerm, page) }
+                "The Met" to { searchMet(englishTerm, page) },
+                "Cleveland Museum" to { searchClevelandMuseum(englishTerm, page) }
             )
             val selected = if (source == "الكل") providers else providers.filter { it.first == source }
             val responses = coroutineScope {
@@ -216,6 +226,7 @@ internal object WallpaperRepository {
                     "Openverse", "Art Institute" -> 30
                     "NASA" -> 15
                     "The Met" -> 8
+                    "Cleveland Museum" -> 30
                     else -> Int.MAX_VALUE
                 }
             }
@@ -296,6 +307,34 @@ internal object WallpaperRepository {
             WallpaperItem(item.optString("id"), item.optString("title", "Artwork"), image, "Art Institute", original,
                 item.optString("artist_title").ifBlank { "Public domain • Art Institute of Chicago" },
                 "https://creativecommons.org/publicdomain/zero/1.0/")
+        }
+    }
+
+    private fun searchClevelandMuseum(query: String, page: Int): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val fields = "id,title,share_license_status,images,creators"
+        val json = request("https://openaccess-api.clevelandart.org/api/artworks/?q=$encoded&has_image=1&cc0=1&skip=${page * 30}&limit=30&fields=$fields")
+        val results = json.optJSONArray("data") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { index ->
+            val item = results.optJSONObject(index) ?: return@mapNotNull null
+            if (!item.optString("share_license_status").equals("CC0", ignoreCase = true)) return@mapNotNull null
+            val images = item.optJSONObject("images") ?: return@mapNotNull null
+            val web = images.optJSONObject("web") ?: return@mapNotNull null
+            val image = secureImageUrl(web.safeString("url"))
+            if (!image.startsWith("https://")) return@mapNotNull null
+            val print = images.optJSONObject("print")
+            val original = secureImageUrl(print?.safeString("url").orEmpty().ifBlank { image })
+            val creators = item.optJSONArray("creators")
+            val creator = creators?.optJSONObject(0)?.safeString("description").orEmpty()
+            WallpaperItem(
+                item.optString("id"), item.safeString("title").ifBlank { "Cleveland Museum artwork" },
+                image, "Cleveland Museum", original,
+                listOf(creator, "Cleveland Museum of Art • CC0").filter { it.isNotBlank() }.joinToString(" • "),
+                "https://creativecommons.org/publicdomain/zero/1.0/",
+                item.safeString("url").ifBlank { "https://www.clevelandart.org/" },
+                web.optString("width").toIntOrNull() ?: 0,
+                web.optString("height").toIntOrNull() ?: 0
+            )
         }
     }
 
@@ -988,6 +1027,24 @@ private fun DiscoverScreen(
                     placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
                 Spacer(Modifier.height(10.dp))
+                Text("أنواع الخلفيات", color = secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    listOf(
+                        "Sci-Fi" to "science fiction concept art",
+                        "أنمي" to "anime illustration wallpaper",
+                        "Abstract" to "abstract digital art",
+                        "الفضاء" to "space art nebula",
+                        "الأرض" to "planet earth satellite",
+                        "فن رقمي" to "digital art wallpaper",
+                        "Cyberpunk" to "cyberpunk city art",
+                        "فانتازيا" to "fantasy illustration",
+                        "طبيعة سينمائية" to "cinematic edited nature photography"
+                    ).forEach { (label, query) ->
+                        FilterChip(selected = search.equals(query, ignoreCase = true), onClick = { onSearch(query) },
+                            label = { Text(label, fontSize = 10.sp) })
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
             }
         }
         item {
@@ -997,7 +1054,7 @@ private fun DiscoverScreen(
                     .padding(vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met").forEach { platform ->
+                listOf("الكل", "Wikimedia", "NASA", "Openverse", "Art Institute", "The Met", "Cleveland Museum").forEach { platform ->
                     FilterChip(selected = source == platform, onClick = { onSource(platform) },
                         label = { Text(if (platform == "الكل") "جميع المنصات" else platform) })
                 }
@@ -1649,7 +1706,7 @@ private fun SettingsScreen(
         }
         Spacer(Modifier.height(18.dp))
         Text("مصادر الصور المدمجة", color = text, fontWeight = FontWeight.Bold)
-        Text("Wikimedia Commons وNASA وOpenverse وArt Institute of Chicago وThe Met. المصادر العامة تعمل دون مفتاح API، وتُفلتر النتائج حسب الترخيص أو الملكية العامة حيثما أمكن.", color = secondary, fontSize = 12.sp)
+        Text("Wikimedia Commons وNASA وOpenverse وArt Institute of Chicago وThe Met وCleveland Museum of Art. جميعها مصادر مجانية بلا مفتاح API في هذا التطبيق. صور متحف كليفلاند المختارة CC0، ونتائج Openverse تُفلتر حسب الترخيص التجاري المتاح.", color = secondary, fontSize = 12.sp)
         Spacer(Modifier.height(24.dp))
     }
 }
