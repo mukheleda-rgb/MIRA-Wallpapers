@@ -3,6 +3,7 @@ package com.mira.wallpapers
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,12 @@ class MiraApplication : Application(), ImageLoaderFactory {
 
         return ImageLoader.Builder(this)
             .okHttpClient(client)
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("mira_wallpaper_image_cache"))
+                    .maxSizePercent(0.02)
+                    .build()
+            }
             .crossfade(180)
             .respectCacheHeaders(false)
             .build()
