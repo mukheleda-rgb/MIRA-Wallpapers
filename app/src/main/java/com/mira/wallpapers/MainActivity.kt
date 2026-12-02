@@ -151,6 +151,8 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
 
 private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "")
 
+private data class DownloadRecord(val id: Long, val title: String, val url: String, val quality: String, val source: String)
+
 private object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -292,6 +294,20 @@ private fun MiraApp(activity: MainActivity) {
     var cardAlpha by remember { mutableFloatStateOf(prefs.getFloat("card_alpha", .88f)) }
     var fontChoice by remember { mutableStateOf(prefs.getString("font_choice", "sans") ?: "sans") }
     var backgroundTab by remember { mutableIntStateOf(0) }
+    val downloadRecords = remember { mutableStateListOf<DownloadRecord>().apply {
+        try {
+            val array = org.json.JSONArray(prefs.getString("downloads_json", "[]"))
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                add(DownloadRecord(item.optLong("id"), item.optString("title"), item.optString("url"), item.optString("quality"), item.optString("source")))
+            }
+        } catch (_: Exception) { }
+    } }
+    fun persistDownloads() {
+        val array = org.json.JSONArray()
+        downloadRecords.forEach { item -> array.put(org.json.JSONObject().put("id", item.id).put("title", item.title).put("url", item.url).put("quality", item.quality).put("source", item.source)) }
+        prefs.edit().putString("downloads_json", array.toString()).apply()
+    }
     val favoriteItems = remember { mutableStateListOf<WallpaperItem>().apply {
         try {
             val array = org.json.JSONArray(prefs.getString("favorites_json", "[]"))
@@ -347,7 +363,11 @@ private fun MiraApp(activity: MainActivity) {
                 .setTitle("${item.title} • $quality").setDescription("MIRA Wallpapers")
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName-$quality.jpg")
-            (activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).enqueue(request)
+            val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val downloadId = manager.enqueue(request)
+            downloadRecords.removeAll { it.id == downloadId }
+            downloadRecords.add(0, DownloadRecord(downloadId, item.title, url, quality, item.source))
+            persistDownloads()
         } catch (_: Exception) { }
     }
 
@@ -366,8 +386,8 @@ private fun MiraApp(activity: MainActivity) {
             containerColor = bg,
             bottomBar = {
                 NavigationBar(containerColor = surface, contentColor = text) {
-                    val tabs = listOf("اكتشف", "التصنيفات", "المفضلة", "الإعدادات")
-                    val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.GridView, Icons.Rounded.FavoriteBorder, Icons.Rounded.Settings)
+                    val tabs = listOf("اكتشف", "التصنيفات", "التنزيلات", "المفضلة", "الإعدادات")
+                    val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.GridView, Icons.Rounded.Download, Icons.Rounded.FavoriteBorder, Icons.Rounded.Settings)
                     tabs.forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = selectedTab == index,
@@ -402,7 +422,17 @@ private fun MiraApp(activity: MainActivity) {
                                 if (term == "__ALL__") { search = ""; source = "الكل" } else search = term
                                 if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
                             }
-                            2 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            2 -> DownloadsScreen(downloadRecords.toList(),
+                                onRemove = { record ->
+                                    try { (activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).remove(record.id) } catch (_: Exception) { }
+                                    downloadRecords.removeAll { it.id == record.id }; persistDownloads()
+                                },
+                                onRetry = { record ->
+                                    val retryItem = WallpaperItem(record.id.toString(), record.title, record.url, record.source, record.url)
+                                    downloadImage(retryItem, record.quality)
+                                },
+                                surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            3 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
                                 dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
                                 fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
@@ -428,6 +458,123 @@ private fun MiraApp(activity: MainActivity) {
             )
         }
     }
+}
+
+@Composable
+private fun DownloadsScreen(
+    records: List<DownloadRecord>,
+    onRemove: (DownloadRecord) -> Unit,
+    onRetry: (DownloadRecord) -> Unit,
+    surface: Color, text: Color, secondary: Color, accent: Color,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var snapshots by remember { mutableStateOf<Map<Long, DownloadSnapshot>>(emptyMap()) }
+    var preview by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(records.map { it.id }) {
+        val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+        while (true) {
+            val updated = mutableMapOf<Long, DownloadSnapshot>()
+            records.forEach { record ->
+                try {
+                    manager.query(android.app.DownloadManager.Query().setFilterById(record.id))?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val status = cursor.getInt(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_STATUS))
+                            val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                            val total = cursor.getLong(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                            val local = cursor.getString(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_LOCAL_URI))
+                            val reason = cursor.getInt(cursor.getColumnIndexOrThrow(android.app.DownloadManager.COLUMN_REASON))
+                            updated[record.id] = DownloadSnapshot(status, downloaded, total, local, reason)
+                        }
+                    }
+                } catch (_: Exception) { }
+            }
+            snapshots = updated
+            delay(900)
+        }
+    }
+    Column(modifier.fillMaxSize()) {
+        Text("التنزيلات", color = text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("تابع الصور التي تقوم بتنزيلها واعرض ما اكتمل منها", color = secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        if (records.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.Download, null, tint = accent, modifier = Modifier.size(54.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("لا توجد تنزيلات بعد", color = text, fontWeight = FontWeight.SemiBold)
+                    Text("ستظهر الصور هنا بمجرد بدء تنزيلها", color = secondary, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(records, key = { it.id }) { record ->
+                    val snap = snapshots[record.id]
+                    val status = snap?.status ?: -1
+                    val total = snap?.total ?: -1L
+                    val downloaded = snap?.downloaded ?: 0L
+                    val progress = if (total > 0) (downloaded.toFloat() / total).coerceIn(0f, 1f) else 0f
+                    val complete = status == android.app.DownloadManager.STATUS_SUCCESSFUL
+                    val failed = status == android.app.DownloadManager.STATUS_FAILED
+                    val localUri = snap?.localUri
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(surface).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (complete && !localUri.isNullOrBlank()) {
+                            AsyncImage(model = android.net.Uri.parse(localUri), contentDescription = record.title, modifier = Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).clickable { preview = localUri }, contentScale = ContentScale.Crop)
+                        } else {
+                            Box(Modifier.size(92.dp).clip(RoundedCornerShape(12.dp)).background(accent.copy(alpha = .12f)), contentAlignment = Alignment.Center) {
+                                Icon(if (failed) Icons.Rounded.ErrorOutline else Icons.Rounded.Downloading, null, tint = accent, modifier = Modifier.size(32.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(record.title, color = text, fontWeight = FontWeight.SemiBold, maxLines = 2, fontSize = 13.sp)
+                            Text(record.source + " • " + record.quality, color = secondary, fontSize = 10.sp)
+                            Spacer(Modifier.height(7.dp))
+                            when {
+                                complete -> Text("اكتمل التنزيل", color = Color(0xFF36B978), fontSize = 11.sp)
+                                failed -> Text("فشل التنزيل (رمز " + (snap?.reason ?: 0) + ")", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                status == android.app.DownloadManager.STATUS_PAUSED -> Text("متوقف مؤقتاً", color = secondary, fontSize = 11.sp)
+                                status == android.app.DownloadManager.STATUS_RUNNING || status == android.app.DownloadManager.STATUS_PENDING -> Text("جارٍ التنزيل • " + (progress * 100).toInt() + "%", color = secondary, fontSize = 11.sp)
+                                else -> Text("بانتظار بدء التنزيل", color = secondary, fontSize = 11.sp)
+                            }
+                            if (!complete && !failed) {
+                                Spacer(Modifier.height(5.dp))
+                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = accent)
+                                Text(if (total > 0) formatDownloadBytes(downloaded) + " / " + formatDownloadBytes(total) else formatDownloadBytes(downloaded), color = secondary, fontSize = 9.sp)
+                            } else if (failed) {
+                                TextButton(onClick = { onRetry(record) }, contentPadding = PaddingValues(0.dp)) { Text("إعادة المحاولة", color = accent, fontSize = 11.sp) }
+                            } else if (complete && !localUri.isNullOrBlank()) {
+                                TextButton(onClick = { preview = localUri }, contentPadding = PaddingValues(0.dp)) { Text("عرض الصورة", color = accent, fontSize = 11.sp) }
+                            }
+                        }
+                        IconButton(onClick = { onRemove(record) }) { Icon(Icons.Rounded.DeleteOutline, "حذف", tint = secondary) }
+                    }
+                }
+            }
+        }
+    }
+    preview?.let { uri ->
+        Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars), color = Color(0xFF05070D)) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("معاينة الصورة المحمّلة", color = Color.White, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { preview = null }) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+                    }
+                    AsyncImage(model = android.net.Uri.parse(uri), contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth(), contentScale = ContentScale.Fit)
+                }
+            }
+        }
+    }
+}
+
+private data class DownloadSnapshot(val status: Int, val downloaded: Long, val total: Long, val localUri: String?, val reason: Int)
+
+private fun formatDownloadBytes(bytes: Long): String {
+    if (bytes < 1024) return bytes.toString() + " B"
+    val kb = bytes / 1024.0
+    if (kb < 1024) return String.format(java.util.Locale.US, "%.1f KB", kb)
+    return String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
