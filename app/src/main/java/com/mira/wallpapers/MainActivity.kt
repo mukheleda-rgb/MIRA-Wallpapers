@@ -153,24 +153,27 @@ private data class WallpaperItem(val id: String, val title: String, val imageUrl
 private object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            try {
-                when (source) {
-                    "NASA" -> searchNasa(query)
-                    "Wikimedia" -> searchCommons(query)
-                    else -> (searchCommons(query) + searchNasa(query)).distinctBy { it.source + ":" + it.id }
-                }
-            } catch (_: Exception) {
-                emptyList()
-            }
+            val term = query.trim().ifBlank { "nature" }
+            // Keep providers isolated: one unavailable API must not hide the other provider's results.
+            val commons = if (source == "NASA") emptyList() else runCatching { searchCommons(term) }.getOrDefault(emptyList())
+            val nasa = if (source == "Wikimedia") emptyList() else runCatching { searchNasa(term) }.getOrDefault(emptyList())
+            (commons + nasa).distinctBy { it.source + ":" + it.id }
         }
 
     private fun request(url: String): org.json.JSONObject {
         val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-        connection.connectTimeout = 15000
-        connection.readTimeout = 20000
-        connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.0 (Android app)")
+        connection.connectTimeout = 12000
+        connection.readTimeout = 18000
+        connection.instanceFollowRedirects = true
+        connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.1 (Android; image discovery app)")
+        connection.setRequestProperty("Api-User-Agent", "MIRA-Wallpapers/1.1")
+        connection.setRequestProperty("Accept", "application/json")
         return try {
-            org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw java.io.IOException("Image provider HTTP $code")
+            org.json.JSONObject(body)
         } finally {
             connection.disconnect()
         }
@@ -178,7 +181,7 @@ private object WallpaperRepository {
 
     private fun searchCommons(query: String): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=$encoded%20filetype:bitmap&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=720"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&prop=imageinfo&iiprop=url&iiurlwidth=1000"
         val pages = request(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val result = mutableListOf<WallpaperItem>()
         val keys = pages.keys()
@@ -186,8 +189,9 @@ private object WallpaperRepository {
             val page = pages.optJSONObject(keys.next()) ?: continue
             val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
             val image = info.optString("thumburl").ifBlank { info.optString("url") }
+            val original = info.optString("url").ifBlank { image }
             if (image.startsWith("https://")) {
-                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", info.optString("url").ifBlank { image })
+                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", original)
             }
         }
         return result
@@ -202,7 +206,7 @@ private object WallpaperRepository {
             val item = items.optJSONObject(i) ?: continue
             val data = item.optJSONArray("data")?.optJSONObject(0) ?: continue
             val links = item.optJSONArray("links")
-            val image = links?.optJSONObject(0)?.optString("href").orEmpty()
+            val image = links?.let { array -> (0 until array.length()).asSequence().mapNotNull { array.optJSONObject(it)?.optString("href") }.firstOrNull { it.startsWith("https://") && !it.endsWith(".json") } }.orEmpty()
             if (image.startsWith("https://")) {
                 result += WallpaperItem(data.optString("nasa_id", i.toString()), data.optString("title", "NASA image"), image, "NASA", image)
             }
@@ -464,15 +468,23 @@ private fun WallpaperViewer(
     val current = images[pager.currentPage]
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF05070D)) {
-            Column(Modifier.fillMaxSize().padding(12.dp)) {
+            Column(Modifier.fillMaxSize().padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 14.dp).navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
                     Text(current.title, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                     Text("${pager.currentPage + 1}/${images.size}", color = Color.White, fontSize = 12.sp)
                 }
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                    val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
                     AsyncImage(model = images[page].imageUrl, contentDescription = images[page].title,
-                        modifier = Modifier.fillMaxSize().graphicsLayer(rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f),
+                        modifier = Modifier.fillMaxSize().graphicsLayer {
+                            val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                            alpha = 1f - distance * .28f
+                            scaleX = 1f - distance * .075f
+                            scaleY = 1f - distance * .075f
+                            translationX = size.width * pageOffset * .10f
+                            rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f
+                        },
                         contentScale = ContentScale.Fit,
                         colorFilter = if (showEditor && page == pager.currentPage) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
                             androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
