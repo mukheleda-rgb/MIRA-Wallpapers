@@ -1122,6 +1122,9 @@ private fun WallpaperViewer(
     var days by remember { mutableIntStateOf(1) }
     var rotation by remember { mutableFloatStateOf(0f) }
     var brightness by remember { mutableFloatStateOf(1f) }
+    var cropRatio by rememberSaveable { mutableStateOf("الأصلية") }
+    var imageFilter by rememberSaveable { mutableStateOf("طبيعي") }
+    var overlayText by rememberSaveable { mutableStateOf("") }
     val current = images[pager.currentPage]
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(
@@ -1136,20 +1139,28 @@ private fun WallpaperViewer(
                 }
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                    MiraWallpaperImage(url = images[page].imageUrl, description = images[page].title,
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
-                            alpha = 1f - distance * .28f
-                            scaleX = 1f - distance * .075f
-                            scaleY = 1f - distance * .075f
-                            translationX = size.width * pageOffset * .10f
-                            rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f
-                        },
-                        contentScale = ContentScale.Fit,
-                        colorFilter = if (showEditor && page == pager.currentPage) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
-                            androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
-                        ) else null,
-                        darkSurface = Color(0xFF111722))
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        MiraWallpaperImage(url = images[page].imageUrl, description = images[page].title,
+                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                                val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
+                                alpha = 1f - distance * .28f
+                                scaleX = 1f - distance * .075f
+                                scaleY = 1f - distance * .075f
+                                translationX = size.width * pageOffset * .10f
+                                rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f
+                            },
+                            contentScale = ContentScale.Fit,
+                            colorFilter = if (showEditor && page == pager.currentPage) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                                androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
+                            ) else null,
+                            darkSurface = Color(0xFF111722))
+                        if (showEditor && page == pager.currentPage && overlayText.isNotBlank()) {
+                            Text(overlayText, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.headlineSmall.copy(shadow = Shadow(Color.Black, blurRadius = 12f)),
+                                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(24.dp))
+                        }
+                    }
                 }
                 Text("${current.source} • اسحب يميناً ويساراً لتقليب الصور", color = Color.LightGray, fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp), textAlign = TextAlign.Center)
@@ -1158,13 +1169,29 @@ private fun WallpaperViewer(
                         maxLines = 2, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), textAlign = TextAlign.Center)
                 }
                 if (showEditor) {
-                    Text("تدوير المعاينة: ${rotation.toInt()}°", color = Color.White, fontSize = 11.sp)
+                    Text("التدوير: ${rotation.toInt()}°", color = Color.White, fontSize = 11.sp)
                     Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
                     Text("السطوع: ${(brightness * 100).toInt()}%", color = Color.White, fontSize = 11.sp)
                     Slider(value = brightness, onValueChange = { brightness = it }, valueRange = .5f..1.5f)
+                    Text("قص الصورة", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("الأصلية", "9:16", "1:1", "16:9").forEach { ratio ->
+                            FilterChip(selected = cropRatio == ratio, onClick = { cropRatio = ratio }, label = { Text(ratio, fontSize = 10.sp) })
+                        }
+                    }
+                    Text("الفلاتر", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("طبيعي", "حيوي", "أبيض وأسود", "دافئ", "بارد").forEach { filter ->
+                            FilterChip(selected = imageFilter == filter, onClick = { imageFilter = filter }, label = { Text(filter, fontSize = 10.sp) })
+                        }
+                    }
+                    OutlinedTextField(value = overlayText, onValueChange = { overlayText = it.take(80) },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        label = { Text("نص على الصورة (اختياري)") },
+                        placeholder = { Text("اكتب عبارة قصيرة") })
                     Button(onClick = {
                         scope.launch {
-                            val saved = saveEditedWallpaper(context, current, rotation, brightness)
+                            val saved = saveEditedWallpaper(context, current, rotation, brightness, cropRatio, imageFilter, overlayText)
                             Toast.makeText(context, if (saved) "تم حفظ الصورة المعدلة في مجلد الصور" else "تعذر حفظ الصورة", Toast.LENGTH_LONG).show()
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الصورة المعدلة") }
@@ -1217,7 +1244,10 @@ private fun WallpaperViewer(
                 scope.launch {
                     val applied = applyWallpaper(
                         context, current, if (showEditor) rotation else 0f,
-                        if (showEditor) brightness else 1f, wallpaperTarget
+                        if (showEditor) brightness else 1f, wallpaperTarget,
+                        if (showEditor) cropRatio else "الأصلية",
+                        if (showEditor) imageFilter else "طبيعي",
+                        if (showEditor) overlayText else ""
                     )
                     Toast.makeText(context, if (applied) "تم تعيين الخلفية" else "تعذر تعيين الخلفية", Toast.LENGTH_LONG).show()
                 }
@@ -1251,66 +1281,117 @@ private fun WallpaperViewer(
 
 
 
-private suspend fun saveEditedWallpaper(context: Context, item: WallpaperItem, rotation: Float, brightness: Float): Boolean =
-    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        try {
-            val source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
-            val matrix = Matrix().apply { postRotate(rotation) }
-            val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            val output = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                    brightness,0f,0f,0f,0f, 0f,brightness,0f,0f,0f, 0f,0f,brightness,0f,0f, 0f,0f,0f,1f,0f
-                )))
+private fun buildEditedBitmap(
+    source: Bitmap, rotation: Float, brightness: Float, cropRatio: String,
+    filter: String, overlayText: String
+): Bitmap {
+    val matrix = Matrix().apply { postRotate(rotation) }
+    val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+    var cropped: Bitmap? = null
+    try {
+        val targetRatio = when (cropRatio) {
+            "9:16" -> 9f / 16f
+            "1:1" -> 1f
+            "16:9" -> 16f / 9f
+            else -> 0f
+        }
+        val currentRatio = rotated.width.toFloat() / rotated.height.toFloat()
+        val cropWidth: Int
+        val cropHeight: Int
+        if (targetRatio <= 0f) {
+            cropWidth = rotated.width
+            cropHeight = rotated.height
+        } else if (currentRatio > targetRatio) {
+            cropHeight = rotated.height
+            cropWidth = (cropHeight * targetRatio).toInt().coerceIn(1, rotated.width)
+        } else {
+            cropWidth = rotated.width
+            cropHeight = (cropWidth / targetRatio).toInt().coerceIn(1, rotated.height)
+        }
+        cropped = Bitmap.createBitmap(rotated, (rotated.width - cropWidth) / 2, (rotated.height - cropHeight) / 2, cropWidth, cropHeight)
+        val colorMatrix = ColorMatrix()
+        when (filter) {
+            "حيوي" -> colorMatrix.setSaturation(1.35f)
+            "أبيض وأسود" -> colorMatrix.setSaturation(0f)
+            "دافئ" -> colorMatrix.set(floatArrayOf(
+                1.08f,0f,0f,0f,8f, 0f,1.0f,0f,0f,2f, 0f,0f,.90f,0f,0f, 0f,0f,0f,1f,0f
+            ))
+            "بارد" -> colorMatrix.set(floatArrayOf(
+                .92f,0f,0f,0f,0f, 0f,1.0f,0f,0f,2f, 0f,0f,1.08f,0f,8f, 0f,0f,0f,1f,0f
+            ))
+        }
+        colorMatrix.postConcat(ColorMatrix(floatArrayOf(
+            brightness,0f,0f,0f,0f, 0f,brightness,0f,0f,0f,
+            0f,0f,brightness,0f,0f, 0f,0f,0f,1f,0f
+        )))
+        val output = Bitmap.createBitmap(cropped.width, cropped.height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { colorFilter = ColorMatrixColorFilter(colorMatrix) }
+        canvas.drawBitmap(cropped, 0f, 0f, imagePaint)
+        if (overlayText.isNotBlank()) {
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.WHITE
+                textAlign = Paint.Align.CENTER
+                textSize = (output.width * .065f).coerceIn(28f, 110f)
+                typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+                setShadowLayer(7f, 2f, 3f, AndroidColor.BLACK)
             }
-            Canvas(output).drawBitmap(rotated, 0f, 0f, paint)
-            val name = "MIRA_${System.currentTimeMillis()}.jpg"
-            val saved = if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MIRA Wallpapers")
-                }
-                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return@withContext false
-                context.contentResolver.openOutputStream(uri)?.use { output.compress(Bitmap.CompressFormat.JPEG, 94, it) } ?: false
-            } else {
-                val folder = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MIRA Wallpapers").apply { mkdirs() }
-                java.io.File(folder, name).outputStream().use { output.compress(Bitmap.CompressFormat.JPEG, 94, it) }
-            }
-            source.recycle(); rotated.recycle(); output.recycle()
-            saved
-        } catch (_: Exception) { false }
+            val maxWidth = output.width * .88f
+            val measured = textPaint.measureText(overlayText)
+            if (measured > maxWidth) textPaint.textSize *= maxWidth / measured
+            canvas.drawText(overlayText, output.width / 2f, output.height * .90f, textPaint)
+        }
+        return output
+    } finally {
+        if (cropped != null && cropped !== rotated) cropped.recycle()
+        if (rotated !== source) rotated.recycle()
     }
+}
 
-private suspend fun applyWallpaper(
-    context: Context, item: WallpaperItem, rotation: Float, brightness: Float, which: Int
+private suspend fun saveEditedWallpaper(
+    context: Context, item: WallpaperItem, rotation: Float, brightness: Float,
+    cropRatio: String, filter: String, overlayText: String
 ): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
     var source: Bitmap? = null
-    var rotated: Bitmap? = null
     var output: Bitmap? = null
     try {
         source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
-        val matrix = Matrix().apply { postRotate(rotation) }
-        rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-        if (brightness != 1f) {
-            output = Bitmap.createBitmap(rotated.width, rotated.height, Bitmap.Config.ARGB_8888)
-            val paint = Paint().apply {
-                colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                    brightness,0f,0f,0f,0f, 0f,brightness,0f,0f,0f, 0f,0f,brightness,0f,0f, 0f,0f,0f,1f,0f
-                )))
+        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
+        val name = "MIRA_${System.currentTimeMillis()}.jpg"
+        if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MIRA Wallpapers")
             }
-            Canvas(output).drawBitmap(rotated, 0f, 0f, paint)
+            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: return@withContext false
+            val written = context.contentResolver.openOutputStream(uri)?.use {
+                output.compress(Bitmap.CompressFormat.JPEG, 94, it)
+            } ?: false
+            if (!written) context.contentResolver.delete(uri, null, null)
+            written
+        } else {
+            val folder = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MIRA Wallpapers").apply { mkdirs() }
+            java.io.File(folder, name).outputStream().use { output.compress(Bitmap.CompressFormat.JPEG, 94, it) }
         }
-        WallpaperManager.getInstance(context).setBitmap(output ?: rotated, null, true, which)
+    } catch (_: Exception) { false }
+    finally { source?.recycle(); output?.recycle() }
+}
+
+private suspend fun applyWallpaper(
+    context: Context, item: WallpaperItem, rotation: Float, brightness: Float, which: Int,
+    cropRatio: String = "الأصلية", filter: String = "طبيعي", overlayText: String = ""
+): Boolean = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    var source: Bitmap? = null
+    var output: Bitmap? = null
+    try {
+        source = decodeWallpaperBitmap(item.originalUrl) ?: return@withContext false
+        output = buildEditedBitmap(source, rotation, brightness, cropRatio, filter, overlayText)
+        WallpaperManager.getInstance(context).setBitmap(output, null, true, which)
         true
-    } catch (_: Exception) {
-        false
-    } finally {
-        source?.recycle()
-        if (rotated !== source) rotated?.recycle()
-        if (output !== rotated) output?.recycle()
-    }
+    } catch (_: Exception) { false }
+    finally { source?.recycle(); output?.recycle() }
 }
 
 private fun scheduleWallpaper(context: Context, item: WallpaperItem, days: Int) {
