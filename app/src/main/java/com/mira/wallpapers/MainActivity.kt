@@ -116,7 +116,7 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
     }
 }
 
-private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String)
+private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl)
 
 private object WallpaperRepository {
     suspend fun search(query: String, source: String): List<WallpaperItem> =
@@ -124,7 +124,8 @@ private object WallpaperRepository {
             try {
                 when (source) {
                     "NASA" -> searchNasa(query)
-                    else -> searchCommons(query)
+                    "Wikimedia" -> searchCommons(query)
+                    else -> (searchCommons(query) + searchNasa(query)).distinctBy { it.source + ":" + it.id }
                 }
             } catch (_: Exception) {
                 emptyList()
@@ -154,7 +155,7 @@ private object WallpaperRepository {
             val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
             val image = info.optString("thumburl").ifBlank { info.optString("url") }
             if (image.startsWith("https://")) {
-                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons")
+                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", info.optString("url").ifBlank { image })
             }
         }
         return result
@@ -171,7 +172,7 @@ private object WallpaperRepository {
             val links = item.optJSONArray("links")
             val image = links?.optJSONObject(0)?.optString("href").orEmpty()
             if (image.startsWith("https://")) {
-                result += WallpaperItem(data.optString("nasa_id", i.toString()), data.optString("title", "NASA image"), image, "NASA")
+                result += WallpaperItem(data.optString("nasa_id", i.toString()), data.optString("title", "NASA image"), image, "NASA", image)
             }
         }
         return result
@@ -187,7 +188,7 @@ private fun MiraApp(activity: MainActivity) {
     val tabHistory = remember { mutableStateListOf<Int>() }
     var showExitDialog by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf("Wikimedia") }
+    var source by remember { mutableStateOf("الكل") }
     var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
     var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
     var cardAlpha by remember { mutableFloatStateOf(prefs.getFloat("card_alpha", .88f)) }
