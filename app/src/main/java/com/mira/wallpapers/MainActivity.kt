@@ -1,8 +1,12 @@
 package com.mira.wallpapers
 
+import android.app.WallpaperManager
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,161 +23,315 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MiraApp() }
+        setContent { MiraApp(this) }
     }
 }
 
-private data class WallCategory(val title: String, val subtitle: String, val colors: List<Color>, val icon: androidx.compose.ui.graphics.vector.ImageVector)
-
-private val categories = listOf(
-    WallCategory("طبيعة", "مناظر وسماء", listOf(Color(0xFF164E63), Color(0xFF67E8F9)), Icons.Rounded.Landscape),
-    WallCategory("تجريدي", "ألوان وأشكال", listOf(Color(0xFF581C87), Color(0xFFC084FC)), Icons.Rounded.AutoAwesome),
-    WallCategory("AMOLED", "أسود عميق", listOf(Color(0xFF020617), Color(0xFF334155)), Icons.Rounded.DarkMode),
-    WallCategory("عمارة", "مدن وتصاميم", listOf(Color(0xFF78350F), Color(0xFFFBBF24)), Icons.Rounded.Apartment),
-    WallCategory("فضاء", "الكون والكواكب", listOf(Color(0xFF1E1B4B), Color(0xFF818CF8)), Icons.Rounded.Public),
-    WallCategory("بسيط", "Minimal", listOf(Color(0xFF14532D), Color(0xFF86EFAC)), Icons.Rounded.Circle)
+private data class MiraTheme(
+    val name: String,
+    val accent: Color,
+    val accent2: Color,
+    val darkBg: Color,
+    val lightBg: Color,
+    val darkSurface: Color,
+    val lightSurface: Color
 )
 
+private val miraThemes = listOf(
+    MiraTheme("Midnight Mint", Color(0xFF8BE9D2), Color(0xFF45BFA8), Color(0xFF090D16), Color(0xFFF3FAF8), Color(0xFF171F2D), Color(0xFFFFFFFF)),
+    MiraTheme("Ocean Blue", Color(0xFF65C7FF), Color(0xFF368DE0), Color(0xFF081321), Color(0xFFF1F7FD), Color(0xFF14263A), Color(0xFFFFFFFF)),
+    MiraTheme("Royal Purple", Color(0xFFC4A5FF), Color(0xFF8C68D8), Color(0xFF120D20), Color(0xFFF7F3FD), Color(0xFF241A35), Color(0xFFFFFFFF)),
+    MiraTheme("Sunset", Color(0xFFFFB078), Color(0xFFEF765F), Color(0xFF1B1014), Color(0xFFFFF5F0), Color(0xFF302027), Color(0xFFFFFFFF)),
+    MiraTheme("Emerald", Color(0xFF75D6A1), Color(0xFF32A66B), Color(0xFF091810), Color(0xFFF1FAF4), Color(0xFF17291E), Color(0xFFFFFFFF)),
+    MiraTheme("Rose", Color(0xFFFFA8C4), Color(0xFFE46F9A), Color(0xFF1D1019), Color(0xFFFFF3F7), Color(0xFF30202B), Color(0xFFFFFFFF)),
+    MiraTheme("Graphite", Color(0xFFC4CDD8), Color(0xFF8291A5), Color(0xFF101318), Color(0xFFF2F4F6), Color(0xFF20262E), Color(0xFFFFFFFF)),
+    MiraTheme("Amber", Color(0xFFFFD078), Color(0xFFE3A32F), Color(0xFF1B1509), Color(0xFFFFF9ED), Color(0xFF302714), Color(0xFFFFFFFF)),
+    MiraTheme("Arctic", Color(0xFF9DEBFA), Color(0xFF54BFD5), Color(0xFF08171C), Color(0xFFF0FAFC), Color(0xFF172B31), Color(0xFFFFFFFF)),
+    MiraTheme("Neon", Color(0xFF71F7FF), Color(0xFFB56BFF), Color(0xFF080A14), Color(0xFFF4F3FC), Color(0xFF17182B), Color(0xFFFFFFFF))
+)
+
+private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String)
+
+private object WallpaperRepository {
+    suspend fun search(query: String, source: String): List<WallpaperItem> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                when (source) {
+                    "NASA" -> searchNasa(query)
+                    else -> searchCommons(query)
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+    private fun request(url: String): org.json.JSONObject {
+        val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        connection.connectTimeout = 15000
+        connection.readTimeout = 20000
+        connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.0 (Android app)")
+        return try {
+            org.json.JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun searchCommons(query: String): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrsearch=$encoded%20filetype:bitmap&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=720"
+        val pages = request(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
+        val result = mutableListOf<WallpaperItem>()
+        val keys = pages.keys()
+        while (keys.hasNext()) {
+            val page = pages.optJSONObject(keys.next()) ?: continue
+            val info = page.optJSONArray("imageinfo")?.optJSONObject(0) ?: continue
+            val image = info.optString("thumburl").ifBlank { info.optString("url") }
+            if (image.startsWith("https://")) {
+                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons")
+            }
+        }
+        return result
+    }
+
+    private fun searchNasa(query: String): List<WallpaperItem> {
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val json = request("https://images-api.nasa.gov/search?q=$encoded&media_type=image")
+        val items = json.optJSONObject("collection")?.optJSONArray("items") ?: return emptyList()
+        val result = mutableListOf<WallpaperItem>()
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val data = item.optJSONArray("data")?.optJSONObject(0) ?: continue
+            val links = item.optJSONArray("links")
+            val image = links?.optJSONObject(0)?.optString("href").orEmpty()
+            if (image.startsWith("https://")) {
+                result += WallpaperItem(data.optString("nasa_id", i.toString()), data.optString("title", "NASA image"), image, "NASA")
+            }
+        }
+        return result
+    }
+}
+
 @Composable
-private fun MiraApp() {
-    var selectedTab by remember { mutableStateOf(0) }
+private fun MiraApp(activity: MainActivity) {
+    val prefs = remember { activity.getSharedPreferences("mira_wallpapers", Context.MODE_PRIVATE) }
+    var themeIndex by remember { mutableIntStateOf(prefs.getInt("theme_index", 0).coerceIn(0, miraThemes.lastIndex)) }
+    var appearance by remember { mutableStateOf(prefs.getString("appearance", "system") ?: "system") }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabHistory = remember { mutableStateListOf<Int>() }
+    var showExitDialog by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf<String?>(null) }
-    val bg = Color(0xFF090B13)
-    val surface = Color(0xFF151A28)
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFF8BE9D2),
-            secondary = Color(0xFFB8A5FF),
-            background = bg,
-            surface = surface
-        )
-    ) {
+    var source by remember { mutableStateOf("Wikimedia") }
+    var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
+    var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
+    val theme = miraThemes[themeIndex]
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val dark = when (appearance) { "dark" -> true; "light" -> false; else -> systemDark }
+    val bg = if (dark) theme.darkBg else theme.lightBg
+    val surface = if (dark) theme.darkSurface else theme.lightSurface
+    val text = if (dark) Color(0xFFF7F8FC) else Color(0xFF17202C)
+    val secondaryText = if (dark) Color(0xFFADB7C7) else Color(0xFF687587)
+    val accent by animateColorAsState(theme.accent, label = "accent")
+    val colors = if (dark) darkColorScheme(primary = accent, secondary = theme.accent2, background = bg, surface = surface, onBackground = text, onSurface = text)
+        else lightColorScheme(primary = theme.accent2, secondary = theme.accent, background = bg, surface = surface, onBackground = text, onSurface = text)
+
+    LaunchedEffect(themeIndex, appearance, dim, blur) {
+        prefs.edit().putInt("theme_index", themeIndex).putString("appearance", appearance)
+            .putFloat("background_dim", dim).putFloat("background_blur", blur).apply()
+    }
+
+    BackHandler {
+        if (showExitDialog) {
+            showExitDialog = false
+        } else if (tabHistory.isNotEmpty()) {
+            selectedTab = tabHistory.removeAt(tabHistory.lastIndex)
+        } else {
+            showExitDialog = true
+        }
+    }
+
+    MaterialTheme(colorScheme = colors) {
         Scaffold(
             containerColor = bg,
             bottomBar = {
-                NavigationBar(containerColor = Color(0xFF111522), contentColor = Color.White) {
+                NavigationBar(containerColor = surface, contentColor = text) {
                     val tabs = listOf("اكتشف", "التصنيفات", "المفضلة", "الإعدادات")
                     val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.GridView, Icons.Rounded.FavoriteBorder, Icons.Rounded.Settings)
                     tabs.forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = selectedTab == index,
-                            onClick = { selectedTab = index },
+                            onClick = {
+                                if (selectedTab != index) {
+                                    tabHistory.add(selectedTab)
+                                    if (tabHistory.size > 30) tabHistory.removeAt(0)
+                                    selectedTab = index
+                                }
+                            },
                             icon = { Icon(icons[index], contentDescription = label) },
-                            label = { Text(label, fontSize = 10.sp) }
+                            label = { Text(label, fontSize = 10.sp) },
+                            colors = NavigationBarItemDefaults.colors(selectedIconColor = accent, indicatorColor = accent.copy(alpha = .15f), selectedTextColor = accent, unselectedTextColor = secondaryText)
                         )
                     }
                 }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding)) {
-                when (selectedTab) {
-                    0 -> DiscoverScreen(search, { search = it }, selectedCategory, { selectedCategory = it }, surface)
-                    1 -> CategoriesScreen(surface) { selectedCategory = it; selectedTab = 0 }
-                    2 -> EmptyScreen(Icons.Rounded.FavoriteBorder, "مفضلتك تنتظرك", "أضف الخلفيات التي تعجبك إلى قائمة المفضلة")
-                    else -> SettingsScreen(surface)
+            when (selectedTab) {
+                0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent, Modifier.padding(padding))
+                1 -> CategoriesScreen(theme, surface, text, secondaryText, accent, Modifier.padding(padding)) { term ->
+                    search = term
+                    if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
                 }
+                2 -> EmptyScreen(Icons.Rounded.FavoriteBorder, "مفضلتك تنتظرك", "ستظهر هنا الخلفيات التي تحفظها", text, secondaryText, accent, Modifier.padding(padding))
+                else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it }, dim, { dim = it }, blur, { blur = it }, surface, text, secondaryText, accent, Modifier.padding(padding))
             }
+        }
+
+        if (showExitDialog) {
+            AlertDialog(
+                onDismissRequest = { showExitDialog = false },
+                title = { Text("الخروج من MIRA Wallpapers", fontWeight = FontWeight.Bold) },
+                text = { Text("هل تريد إغلاق التطبيق؟") },
+                confirmButton = { TextButton(onClick = { showExitDialog = false; activity.finish() }) { Text("خروج", color = accent) } },
+                dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("إلغاء") } },
+                containerColor = surface,
+                titleContentColor = text,
+                textContentColor = secondaryText
+            )
         }
     }
 }
 
 @Composable
 private fun DiscoverScreen(
-    search: String,
-    onSearch: (String) -> Unit,
-    selectedCategory: String?,
-    onCategory: (String?) -> Unit,
-    surface: Color
+    search: String, onSearch: (String) -> Unit, source: String, onSource: (String) -> Unit,
+    theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
 ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Spacer(Modifier.height(22.dp))
+    var images by remember { mutableStateOf<List<WallpaperItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<WallpaperItem?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(search, source) {
+        loading = true
+        delay(450)
+        images = WallpaperRepository.search(search.ifBlank { "nature" }, source)
+        loading = false
+    }
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(18.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("MIRA", color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                Text("WALLPAPERS  •  YOUR SCREEN, YOUR STYLE", color = Color(0xFF8BE9D2), fontSize = 9.sp, letterSpacing = 1.2.sp)
+                Text("MIRA", color = text, fontSize = 30.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+                Text("WALLPAPERS  •  YOUR SCREEN, YOUR STYLE", color = accent, fontSize = 9.sp, letterSpacing = 1.sp)
             }
-            Surface(shape = RoundedCornerShape(16.dp), color = surface) {
-                Icon(Icons.Rounded.NotificationsNone, null, tint = Color.White, modifier = Modifier.padding(12.dp))
-            }
+            Icon(Icons.Rounded.AutoAwesome, null, tint = accent, modifier = Modifier.size(28.dp))
         }
-        Spacer(Modifier.height(26.dp))
-        Text("اكتشف خلفيتك القادمة", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("مساحة من الإلهام لشاشتك", color = Color.LightGray, fontSize = 13.sp)
-        Spacer(Modifier.height(18.dp))
-        OutlinedTextField(
-            value = search, onValueChange = onSearch,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("ابحث عن خلفية أو لون...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            trailingIcon = { if (search.isNotEmpty()) IconButton(onClick = { onSearch("") }) { Icon(Icons.Rounded.Close, null) } },
-            singleLine = true,
-            shape = RoundedCornerShape(18.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFF8BE9D2),
-                unfocusedBorderColor = Color(0xFF30394B),
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedContainerColor = surface,
-                unfocusedContainerColor = surface
-            )
-        )
         Spacer(Modifier.height(20.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("التصنيفات", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { onCategory(null) }) { Text("عرض الكل") }
+        Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("خلفيات حقيقية من مكتبات الصور المجانية", color = secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+            value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true,
+            shape = RoundedCornerShape(18.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = source == "Wikimedia", onClick = { onSource("Wikimedia") }, label = { Text("Wikimedia") })
+            FilterChip(selected = source == "NASA", onClick = { onSource("NASA") }, label = { Text("NASA") })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp), modifier = Modifier.fillMaxWidth()) {
-            categories.take(3).forEach { category ->
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(category.colors))
-                        .clickable { onCategory(category.title) }.padding(12.dp)
-                ) {
-                    Icon(category.icon, null, tint = Color.White)
-                    Spacer(Modifier.height(16.dp))
-                    Text(category.title, color = Color.White, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("مختارة لك", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Spacer(Modifier.weight(1f))
+            Text(if (loading) "جارٍ التحميل..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        if (loading && images.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+        } else if (images.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.CloudOff, null, tint = accent, modifier = Modifier.size(42.dp))
+                    Text("لم نعثر على صور", color = text, fontWeight = FontWeight.Bold)
+                    Text("تحقق من الاتصال أو جرّب كلمة بحث أخرى", color = secondary, fontSize = 12.sp)
+                }
+            }
+        } else {
+            LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(images, key = { it.id + it.source }) { item ->
+                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface).clickable { selected = item }) {
+                        AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(210.dp), contentScale = ContentScale.Crop)
+                        Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(22.dp))
-        Text(if (selectedCategory == null) "مختارة لك" else selectedCategory, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(22.dp)).background(surface), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(22.dp)) {
-                Icon(Icons.Rounded.Collections, null, tint = Color(0xFF8BE9D2), modifier = Modifier.size(42.dp))
-                Spacer(Modifier.height(12.dp))
-                Text("مكتبة الخلفيات قيد التجهيز", color = Color.White, fontWeight = FontWeight.SemiBold)
-                Text("سيتم ربط مصادر الصور المجانية وإظهار النتائج هنا في المرحلة التالية.", color = Color.LightGray, fontSize = 12.sp)
-            }
-        }
+    }
+    selected?.let { item ->
+        AlertDialog(
+            onDismissRequest = { selected = null },
+            title = { Text(item.title, maxLines = 2) },
+            text = {
+                Column {
+                    AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
+                    Text("المصدر: ${item.source}", color = secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        try {
+                            val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                android.graphics.BitmapFactory.decodeStream(java.net.URL(item.imageUrl).openStream())
+                            }
+                            if (bitmap != null) {
+                                WallpaperManager.getInstance(androidx.compose.ui.platform.LocalContext.current).setBitmap(bitmap)
+                            }
+                        } catch (_: Exception) { }
+                        selected = null
+                    }
+                }) { Text("تعيين كخلفية") }
+            },
+            dismissButton = { TextButton(onClick = { selected = null }) { Text("إغلاق") } }
+        )
     }
 }
 
 @Composable
-private fun CategoriesScreen(surface: Color, onSelect: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("التصنيفات", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Text("اختر الأجواء التي تناسب شاشتك", color = Color.LightGray)
+private fun CategoriesScreen(theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
+    val categories = listOf(
+        Triple("طبيعة", "مناظر وغابات", listOf(Color(0xFF164E63), Color(0xFF67E8F9))),
+        Triple("فضاء", "الكون والكواكب", listOf(Color(0xFF1E1B4B), Color(0xFF818CF8))),
+        Triple("سيارات", "سيارات وفخامة", listOf(Color(0xFF78350F), Color(0xFFFBBF24))),
+        Triple("بحر", "محيطات وشواطئ", listOf(Color(0xFF075985), Color(0xFF5EEAD4))),
+        Triple("تجريدي", "ألوان وأشكال", listOf(Color(0xFF581C87), Color(0xFFC084FC))),
+        Triple("عمارة", "مدن وتصاميم", listOf(Color(0xFF334155), Color(0xFF94A3B8))),
+        Triple("حيوانات", "الحياة البرية", listOf(Color(0xFF14532D), Color(0xFF86EFAC))),
+        Triple("AMOLED", "أسود عميق", listOf(Color(0xFF020617), Color(0xFF334155)))
+    )
+    Column(modifier.fillMaxSize().padding(20.dp)) {
+        Text("التصنيفات", color = text, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text("اختر الأجواء التي تناسب شاشتك", color = secondary)
         Spacer(Modifier.height(18.dp))
         LazyVerticalGrid(columns = GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(categories) { item ->
-                Column(
-                    Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp))
-                        .background(Brush.linearGradient(item.colors)).clickable { onSelect(item.title) }.padding(16.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Icon(item.icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
+                Column(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(item.third)).clickable { onSelect(item.first) }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Icon(Icons.Rounded.Wallpaper, null, tint = Color.White, modifier = Modifier.size(28.dp))
                     Column {
-                        Text(item.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text(item.subtitle, color = Color.White.copy(alpha = .8f), fontSize = 11.sp)
+                        Text(item.first, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(item.second, color = Color.White.copy(alpha = .8f), fontSize = 11.sp)
                     }
                 }
             }
@@ -182,35 +340,68 @@ private fun CategoriesScreen(surface: Color, onSelect: (String) -> Unit) {
 }
 
 @Composable
-private fun EmptyScreen(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, message: String) {
-    Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
+private fun EmptyScreen(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, message: String, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null, tint = Color(0xFF8BE9D2), modifier = Modifier.size(54.dp))
+            Icon(icon, null, tint = accent, modifier = Modifier.size(54.dp))
             Spacer(Modifier.height(14.dp))
-            Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(message, color = Color.LightGray, fontSize = 13.sp)
+            Text(title, color = text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(message, color = secondary, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
-private fun SettingsScreen(surface: Color) {
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("الإعدادات", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-        listOf(
-            "مصادر الصور" to "Unsplash • Pexels • Pixabay • Wikimedia • NASA",
-            "جودة التنزيل" to "اختيار الدقة قبل الحفظ",
-            "التخزين المؤقت" to "إدارة الصور والملفات المحلية",
-            "التغيير التلقائي" to "جدولة الخلفيات لاحقاً",
-            "الخصوصية" to "لا حسابات ولا مزامنة سحابية"
-        ).forEach { (title, detail) ->
-            Surface(color = surface, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text(detail, color = Color.LightGray, fontSize = 12.sp)
+private fun SettingsScreen(
+    themeIndex: Int, onTheme: (Int) -> Unit, appearance: String, onAppearance: (String) -> Unit,
+    dim: Float, onDim: (Float) -> Unit, blur: Float, onBlur: (Float) -> Unit,
+    surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
+) {
+    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+        Spacer(Modifier.height(20.dp))
+        Text("الإعدادات", color = text, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Text("تحكم كامل بمظهر MIRA Wallpapers", color = secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(20.dp))
+        Text("نمط المظهر", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("light" to "فاتح", "dark" to "غامق", "system" to "حسب النظام").forEach { (key, label) ->
+                FilterChip(selected = appearance == key, onClick = { onAppearance(key) }, label = { Text(label) }, leadingIcon = {
+                    if (appearance == key) Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                })
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Text("ثيمات التطبيق • 10 أنماط", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("اختر اللون والهوية البصرية التي تناسبك", color = secondary, fontSize = 11.sp)
+        Spacer(Modifier.height(10.dp))
+        LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.height(340.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(miraThemes.size) { index ->
+                val item = miraThemes[index]
+                val chosen = themeIndex == index
+                Column(Modifier.clip(RoundedCornerShape(16.dp)).background(if (appearance == "light") item.lightBg else item.darkBg).clickable { onTheme(index) }.padding(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(item.accent))
+                        Spacer(Modifier.width(7.dp))
+                        Box(Modifier.size(18.dp).clip(RoundedCornerShape(50)).background(item.accent2))
+                        Spacer(Modifier.weight(1f))
+                        if (chosen) Icon(Icons.Rounded.CheckCircle, null, tint = item.accent)
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(item.name, color = if (appearance == "light") Color(0xFF202633) else Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(if (chosen) "محدد حالياً" else "اضغط للتطبيق", color = if (appearance == "light") Color.DarkGray else Color.LightGray, fontSize = 10.sp)
                 }
             }
         }
+        Spacer(Modifier.height(18.dp))
+        Text("مظهر الخلفية", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("مستوى التعتيم: ${(dim * 100).toInt()}%", color = secondary, fontSize = 12.sp)
+        Slider(value = dim, onValueChange = onDim, valueRange = .3f..1f)
+        Text("مستوى التمويه: ${blur.toInt()}", color = secondary, fontSize = 12.sp)
+        Slider(value = blur, onValueChange = onBlur, valueRange = 0f..24f)
+        Spacer(Modifier.height(18.dp))
+        Text("مصادر الصور المتاحة حالياً", color = text, fontWeight = FontWeight.Bold)
+        Text("Wikimedia Commons وNASA Images API — دون تسجيل دخول أو مفتاح API.", color = secondary, fontSize = 12.sp)
+        Spacer(Modifier.height(24.dp))
     }
 }
