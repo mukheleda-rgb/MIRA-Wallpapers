@@ -552,7 +552,11 @@ private fun WallpaperViewer(
                         ) else null)
                 }
                 Text("${current.source} • اسحب يميناً ويساراً لتقليب الصور", color = Color.LightGray, fontSize = 11.sp,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), textAlign = TextAlign.Center)
+                    modifier = Modifier.fillMaxWidth().padding(top = 5.dp), textAlign = TextAlign.Center)
+                if (current.attribution.isNotBlank()) {
+                    Text(current.attribution, color = Color.LightGray.copy(alpha = .78f), fontSize = 9.sp,
+                        maxLines = 2, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), textAlign = TextAlign.Center)
+                }
                 if (showEditor) {
                     Text("تدوير المعاينة: ${rotation.toInt()}°", color = Color.White, fontSize = 11.sp)
                     Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
