@@ -217,7 +217,7 @@ internal object WallpaperRepository {
         connection.connectTimeout = 12000
         connection.readTimeout = 18000
         connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.1 (Android; image discovery app)")
+        connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.2 (Android; image discovery app)")
         connection.setRequestProperty("Api-User-Agent", "MIRA-Wallpapers/1.1")
         connection.setRequestProperty("Accept", "application/json")
         return try {
@@ -342,12 +342,13 @@ internal object WallpaperRepository {
                                     val href = obj.safeString("href")
                                     href.startsWith("https://") &&
                                         href.substringBefore("?").lowercase().let {
-                                            it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") || it.endsWith(".tif")
+                                            it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png")
                                         }
                                 }
                         }.orEmpty()
-                        candidates.maxByOrNull { it.optLong("size", 0L) }?.safeString("href")
-                            ?.takeIf { it.isNotBlank() } ?: candidates.lastOrNull()?.safeString("href").orEmpty().ifBlank { preview }
+                        val largest = candidates.filter { it.optLong("size", 0L) > 0L }.maxByOrNull { it.optLong("size", 0L) }
+                            ?: candidates.lastOrNull()
+                        largest?.safeString("href")?.takeIf { it.isNotBlank() } ?: preview
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: Exception) {
