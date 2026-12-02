@@ -869,7 +869,8 @@ private fun DiscoverScreen(
     var infoItem by remember { mutableStateOf<WallpaperItem?>(null) }
     LaunchedEffect(search, source) { discoverViewModel.load(search, source) }
     LazyColumn(
-        modifier.fillMaxSize(),
+        state = discoverViewModel.listState,
+        modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
@@ -1063,15 +1064,26 @@ private fun WallpaperViewer(
                     }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الصورة المعدلة") }
                 }
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .navigationBarsPadding().padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { onFavorite(current) }) { Icon(Icons.Rounded.FavoriteBorder, null); Text("مفضلة") }
-                    TextButton(onClick = { showQuality = true }) { Icon(Icons.Rounded.Download, null); Text("تحميل") }
-                    TextButton(onClick = { showSchedule = true }) { Icon(Icons.Rounded.Schedule, null); Text("جدولة") }
-                    TextButton(onClick = { showEditor = !showEditor }) { Icon(Icons.Rounded.Tune, null); Text("تعديل") }
-                    TextButton(onClick = { showApplyTarget = true }) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين") }
+                    TextButton(onClick = { onFavorite(current) }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.FavoriteBorder, null); Text("مفضلة", fontSize = 9.sp, maxLines = 1) }
+                    }
+                    TextButton(onClick = { showQuality = true }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Download, null); Text("تحميل", fontSize = 9.sp, maxLines = 1) }
+                    }
+                    TextButton(onClick = { showSchedule = true }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Schedule, null); Text("جدولة", fontSize = 9.sp, maxLines = 1) }
+                    }
+                    TextButton(onClick = { showEditor = !showEditor }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Tune, null); Text("تعديل", fontSize = 9.sp, maxLines = 1) }
+                    }
+                    TextButton(onClick = { showApplyTarget = true }) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين", fontSize = 9.sp, maxLines = 1) }
+                    }
                 }
             }
         }
