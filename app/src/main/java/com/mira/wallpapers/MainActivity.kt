@@ -315,12 +315,12 @@ private fun MiraApp(activity: MainActivity) {
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim.coerceIn(0f, 1f))))
                     }
                     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-                        MiraBrandHeader(accent, theme.accent2, text)
+                        if (selectedTab != 0) MiraBrandHeader(accent, theme.accent2, text)
                         when (selectedTab) {
                             0 -> DiscoverScreen(search, { search = it }, source, { source = it }, theme, surface, text, secondaryText, accent,
                                 favoriteItems.map { fav -> "${fav.source}:${fav.id}" }.toSet(), toggleFavorite, downloadImage, Modifier.weight(1f).fillMaxWidth())
                             1 -> CategoriesScreen(theme, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth()) { term ->
-                                search = term
+                                if (term == "__ALL__") { search = ""; source = "الكل" } else search = term
                                 if (selectedTab != 0) { tabHistory.add(selectedTab); selectedTab = 0 }
                             }
                             2 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
@@ -557,6 +557,7 @@ private fun FavoritesScreen(
 @Composable
 private fun CategoriesScreen(theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier, onSelect: (String) -> Unit) {
     val categories = listOf(
+        Triple("عرض الكل", "صور من جميع المنصات في واجهة واحدة", listOf(Color(0xFF164E63), Color(0xFF7C3AED))),
         Triple("طبيعة", "مناظر وغابات", listOf(Color(0xFF164E63), Color(0xFF67E8F9))),
         Triple("فضاء", "الكون والكواكب", listOf(Color(0xFF1E1B4B), Color(0xFF818CF8))),
         Triple("سيارات", "سيارات وفخامة", listOf(Color(0xFF78350F), Color(0xFFFBBF24))),
@@ -572,7 +573,7 @@ private fun CategoriesScreen(theme: MiraTheme, surface: Color, text: Color, seco
         Spacer(Modifier.height(18.dp))
         LazyVerticalGrid(columns = GridCells.Fixed(2), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(categories) { item ->
-                Column(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(item.third.map { it.copy(alpha = LocalCardAlpha.current) })).clickable { onSelect(item.first) }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.fillMaxWidth().height(145.dp).clip(RoundedCornerShape(20.dp)).background(Brush.linearGradient(item.third.map { it.copy(alpha = LocalCardAlpha.current) })).clickable { onSelect(if (item.first == "عرض الكل") "__ALL__" else item.first) }.padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
                     Icon(Icons.Rounded.Wallpaper, null, tint = Color.White, modifier = Modifier.size(28.dp))
                     Column {
                         Text(item.first, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
