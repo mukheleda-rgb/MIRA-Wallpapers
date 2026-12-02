@@ -11,7 +11,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyColumnItems
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.graphicsLayer
@@ -402,7 +403,7 @@ private fun DiscoverScreen(
         } else if (images.isEmpty()) {
             item { EmptyScreen(Icons.Rounded.CloudOff, "لم نعثر على صور", "جرّب كلمة بحث أخرى أو تحقق من الاتصال", text, secondary, accent, Modifier.height(260.dp)) }
         } else {
-            items(images.chunked(2), key = { row -> row.joinToString("|") { it.source + it.id } }) { row ->
+            lazyColumnItems(images.chunked(2), key = { row -> row.joinToString("|") { it.source + it.id } }) { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { item ->
                         Column(Modifier.weight(1f).padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
