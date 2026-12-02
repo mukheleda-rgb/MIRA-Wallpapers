@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -331,102 +332,151 @@ private fun MiraApp(activity: MainActivity) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DiscoverScreen(
     search: String, onSearch: (String) -> Unit, source: String, onSource: (String) -> Unit,
     theme: MiraTheme, surface: Color, text: Color, secondary: Color, accent: Color,
-    favoriteKeys: Set<String>, onFavorite: (WallpaperItem) -> Unit, onDownload: (WallpaperItem) -> Unit,
+    favoriteKeys: Set<String>, onFavorite: (WallpaperItem) -> Unit, onDownload: (WallpaperItem, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var images by remember { mutableStateOf<List<WallpaperItem>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<WallpaperItem?>(null) }
-    val scope = rememberCoroutineScope()
+    var selectedIndex by remember { mutableIntStateOf(-1) }
     LaunchedEffect(search, source) {
         loading = true
-        delay(450)
+        delay(350)
         images = WallpaperRepository.search(search.ifBlank { "nature" }, source)
         loading = false
     }
-    Column(modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Spacer(Modifier.height(8.dp))
-        Spacer(Modifier.height(12.dp))
-        Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-        Text("خلفيات حقيقية من مكتبات الصور المجانية", color = secondary, fontSize = 12.sp)
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true,
-            shape = RoundedCornerShape(18.dp)
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = source == "Wikimedia", onClick = { onSource("Wikimedia") }, label = { Text("Wikimedia") })
-            FilterChip(selected = source == "NASA", onClick = { onSource("NASA") }, label = { Text("NASA") })
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp)) {
+        item {
+            MiraBrandHeader(accent, theme.accent2, text)
+            Text("اكتشف خلفيتك القادمة", color = text, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("صور من مكتبات مجانية متعددة في مكان واحد", color = secondary, fontSize = 12.sp)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("ابحث عن طبيعة، فضاء، سيارات...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true, shape = RoundedCornerShape(18.dp))
+            Spacer(Modifier.height(10.dp))
         }
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("مختارة لك", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Spacer(Modifier.weight(1f))
-            Text(if (loading) "جارٍ التحميل..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+        stickyHeader {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background.copy(alpha = .97f)).padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("الكل", "Wikimedia", "NASA").forEach { platform ->
+                    FilterChip(selected = source == platform, onClick = { onSource(platform) },
+                        label = { Text(if (platform == "الكل") "جميع المنصات" else platform) })
+                }
+            }
         }
-        Spacer(Modifier.height(10.dp))
+        item {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("الصور المتاحة", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Spacer(Modifier.weight(1f))
+                Text(if (loading) "جارٍ البحث..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         if (loading && images.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) }
+            item { Box(Modifier.fillMaxWidth().height(280.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = accent) } }
         } else if (images.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.CloudOff, null, tint = accent, modifier = Modifier.size(42.dp))
-                    Text("لم نعثر على صور", color = text, fontWeight = FontWeight.Bold)
-                    Text("تحقق من الاتصال أو جرّب كلمة بحث أخرى", color = secondary, fontSize = 12.sp)
-                }
-            }
+            item { EmptyScreen(Icons.Rounded.CloudOff, "لم نعثر على صور", "جرّب كلمة بحث أخرى أو تحقق من الاتصال", text, secondary, accent, Modifier.height(260.dp)) }
         } else {
-            LazyVerticalGrid(columns = GridCells.Fixed(2), contentPadding = PaddingValues(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(images, key = { it.id + it.source }) { item ->
-                    Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current)).clickable { selected = item }) {
-                        AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(210.dp), contentScale = ContentScale.Crop)
-                        Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
+            items(images.chunked(2), key = { row -> row.joinToString("|") { it.source + it.id } }) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { item ->
+                        Column(Modifier.weight(1f).padding(bottom = 10.dp).clip(RoundedCornerShape(18.dp))
+                            .background(surface.copy(alpha = LocalCardAlpha.current)).clickable {
+                                selectedIndex = images.indexOfFirst { it.id == item.id && it.source == item.source }
+                            }) {
+                            AsyncImage(model = item.imageUrl, contentDescription = item.title,
+                                modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop)
+                            Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onFavorite(item) }) {
+                                    Icon(if (favoriteKeys.contains("${item.source}:${item.id}")) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = "المفضلة", tint = accent)
+                                }
+                            }
+                        }
                     }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
         }
     }
-    val appContext = androidx.compose.ui.platform.LocalContext.current
-    selected?.let { item ->
-        AlertDialog(
-            onDismissRequest = { selected = null },
-            title = { Text(item.title, maxLines = 2) },
-            text = {
-                Column {
-                    AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
-                    Text("المصدر: ${item.source}", color = secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
-                }
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
-                    TextButton(onClick = { onFavorite(item) }) {
-                        Icon(if (favoriteKeys.contains("${item.source}:${item.id}")) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null)
-                        Text(if (favoriteKeys.contains("${item.source}:${item.id}")) "إزالة" else "حفظ")
-                    }
-                    TextButton(onClick = {
-                        scope.launch {
-                            try {
-                                val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    android.graphics.BitmapFactory.decodeStream(java.net.URL(item.imageUrl).openStream())
-                                }
-                                if (bitmap != null) WallpaperManager.getInstance(appContext).setBitmap(bitmap)
-                            } catch (_: Exception) { }
-                            selected = null
-                        }
-                    }) { Text("تعيين") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { selected = null }) { Text("إغلاق") } }
-        )
+    if (selectedIndex >= 0 && images.isNotEmpty()) {
+        WallpaperViewer(images, selectedIndex, favoriteKeys, { selectedIndex = -1 }, onFavorite, onDownload, accent)
     }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun WallpaperViewer(
+    images: List<WallpaperItem>, startIndex: Int, favoriteKeys: Set<String>,
+    onClose: () -> Unit, onFavorite: (WallpaperItem) -> Unit,
+    onDownload: (WallpaperItem, String) -> Unit, accent: Color
+) {
+    val pager = rememberPagerState(initialPage = startIndex, pageCount = { images.size })
+    var showQuality by remember { mutableStateOf(false) }
+    var showSchedule by remember { mutableStateOf(false) }
+    var showEditor by remember { mutableStateOf(false) }
+    var quality by remember { mutableStateOf("1080p") }
+    var days by remember { mutableIntStateOf(1) }
+    var rotation by remember { mutableFloatStateOf(0f) }
+    val current = images[pager.currentPage]
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Color(0xFF05070D)) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, null, tint = Color.White) }
+                    Text(current.title, color = Color.White, maxLines = 1, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                    Text("${pager.currentPage + 1}/${images.size}", color = Color.White, fontSize = 12.sp)
+                }
+                HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                    AsyncImage(model = images[page].imageUrl, contentDescription = images[page].title,
+                        modifier = Modifier.fillMaxSize().graphicsLayer(rotationZ = if (showEditor && page == pager.currentPage) rotation else 0f),
+                        contentScale = ContentScale.Fit)
+                }
+                Text("${current.source} • اسحب يميناً ويساراً لتقليب الصور", color = Color.LightGray, fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), textAlign = TextAlign.Center)
+                if (showEditor) {
+                    Text("تدوير المعاينة: ${rotation.toInt()}°", color = Color.White, fontSize = 11.sp)
+                    Slider(value = rotation, onValueChange = { rotation = it }, valueRange = -180f..180f)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton(onClick = { onFavorite(current) }) { Icon(Icons.Rounded.FavoriteBorder, null); Text("مفضلة") }
+                    TextButton(onClick = { showQuality = true }) { Icon(Icons.Rounded.Download, null); Text("تحميل") }
+                    TextButton(onClick = { showSchedule = true }) { Icon(Icons.Rounded.Schedule, null); Text("جدولة") }
+                    TextButton(onClick = { showEditor = !showEditor }) { Icon(Icons.Rounded.Tune, null); Text("تعديل") }
+                }
+            }
+        }
+    }
+    if (showQuality) AlertDialog(onDismissRequest = { showQuality = false }, title = { Text("جودة التنزيل") },
+        text = { Column {
+            listOf("720p" to "عادية • حجم أقل", "1080p" to "عالية • موصى بها", "original" to "الأصلية • أعلى دقة متاحة").forEach { (key, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = quality == key, onClick = { quality = key })
+                    Text(label, modifier = Modifier.clickable { quality = key })
+                }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { onDownload(current, quality); showQuality = false }) { Text("تنزيل") } },
+        dismissButton = { TextButton(onClick = { showQuality = false }) { Text("إلغاء") } })
+    if (showSchedule) AlertDialog(onDismissRequest = { showSchedule = false }, title = { Text("جدولة الخلفية") },
+        text = { Column {
+            listOf(1 to "يومياً", 7 to "أسبوعياً", 30 to "شهرياً").forEach { (d, label) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = days == d, onClick = { days = d })
+                    Text(label, modifier = Modifier.clickable { days = d })
+                }
+            }
+        } },
+        confirmButton = { TextButton(onClick = { scheduleWallpaper(androidx.compose.ui.platform.LocalContext.current, current, days); showSchedule = false }) { Text("تفعيل الجدولة") } },
+        dismissButton = { TextButton(onClick = { showSchedule = false }) { Text("إلغاء") } })
 }
 
 @Composable
