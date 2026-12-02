@@ -166,7 +166,7 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
 
 internal data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "", val viewUrl: String = imageUrl, val width: Int = 0, val height: Int = 0)
 
-private data class DownloadRecord(val id: Long, val title: String, val url: String, val quality: String, val source: String)
+private data class DownloadRecord(val id: Long, val title: String, val url: String, val quality: String, val source: String, val width: Int = 0, val height: Int = 0)
 
 internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: Map<String, String>, val hasMore: Boolean = false)
 
@@ -611,13 +611,13 @@ private fun MiraApp(activity: MainActivity) {
             val array = org.json.JSONArray(prefs.getString("downloads_json", "[]"))
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
-                add(DownloadRecord(item.optLong("id"), item.optString("title"), item.optString("url"), item.optString("quality"), item.optString("source")))
+                add(DownloadRecord(item.optLong("id"), item.optString("title"), item.optString("url"), item.optString("quality"), item.optString("source"), item.optInt("width"), item.optInt("height")))
             }
         } catch (_: Exception) { }
     } }
     fun persistDownloads() {
         val array = org.json.JSONArray()
-        downloadRecords.forEach { item -> array.put(org.json.JSONObject().put("id", item.id).put("title", item.title).put("url", item.url).put("quality", item.quality).put("source", item.source)) }
+        downloadRecords.forEach { item -> array.put(org.json.JSONObject().put("id", item.id).put("title", item.title).put("url", item.url).put("quality", item.quality).put("source", item.source).put("width", item.width).put("height", item.height)) }
         prefs.edit().putString("downloads_json", array.toString()).apply()
     }
     val favoriteItems = remember { mutableStateListOf<WallpaperItem>().apply {
@@ -688,7 +688,7 @@ private fun MiraApp(activity: MainActivity) {
             val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
             val downloadId = manager.enqueue(request)
             downloadRecords.removeAll { it.id == downloadId }
-            downloadRecords.add(0, DownloadRecord(downloadId, item.title, url, quality, item.source))
+            downloadRecords.add(0, DownloadRecord(downloadId, item.title, url, quality, item.source, item.width, item.height))
             persistDownloads()
         } catch (_: Exception) { }
     }
@@ -750,8 +750,22 @@ private fun MiraApp(activity: MainActivity) {
                                     downloadRecords.removeAll { it.id == record.id }; persistDownloads()
                                 },
                                 onRetry = { record ->
-                                    val retryItem = WallpaperItem(record.id.toString(), record.title, record.url, record.source, record.url)
+                                    val retryItem = WallpaperItem(record.id.toString(), record.title, record.url, record.source, record.url, width = record.width, height = record.height)
                                     downloadImage(retryItem, record.quality)
+                                },
+                                onApply = { record, target ->
+                                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+                                        val uri = (activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager).getUriForDownloadedFile(record.id)
+                                        val applied = try {
+                                            if (uri == null) false else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                                activity.contentResolver.openInputStream(uri)?.use { stream ->
+                                                    WallpaperManager.getInstance(activity).setStream(stream, null, true, target)
+                                                } ?: return@withContext false
+                                                true
+                                            }
+                                        } catch (_: Exception) { false }
+                                        Toast.makeText(activity, if (applied) "تم تعيين الخلفية" else "تعذر تعيين الخلفية", Toast.LENGTH_LONG).show()
+                                    }
                                 },
                                 surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             3 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
@@ -788,12 +802,15 @@ private fun DownloadsScreen(
     records: List<DownloadRecord>,
     onRemove: (DownloadRecord) -> Unit,
     onRetry: (DownloadRecord) -> Unit,
+    onApply: (DownloadRecord, Int) -> Unit,
     surface: Color, text: Color, secondary: Color, accent: Color,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var snapshots by remember { mutableStateOf<Map<Long, DownloadSnapshot>>(emptyMap()) }
     var preview by remember { mutableStateOf<String?>(null) }
+    var targetRecord by remember { mutableStateOf<DownloadRecord?>(null) }
+    var targetFlag by remember { mutableIntStateOf(WallpaperManager.FLAG_SYSTEM) }
     LaunchedEffect(records.map { it.id }) {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
         while (true) {
@@ -852,6 +869,8 @@ private fun DownloadsScreen(
                         Column(Modifier.weight(1f)) {
                             Text(record.title, color = text, fontWeight = FontWeight.SemiBold, maxLines = 2, fontSize = 13.sp)
                             Text(record.source + " • " + record.quality, color = secondary, fontSize = 10.sp)
+                            if (record.width > 0 && record.height > 0) Text("الأبعاد: ${record.width} × ${record.height} px", color = secondary, fontSize = 10.sp)
+                            if (complete && total > 0) Text("حجم الملف: ${formatDownloadBytes(total)}", color = secondary, fontSize = 10.sp)
                             Spacer(Modifier.height(7.dp))
                             when {
                                 complete -> Text("اكتمل التنزيل", color = Color(0xFF36B978), fontSize = 11.sp)
@@ -867,7 +886,10 @@ private fun DownloadsScreen(
                             } else if (failed) {
                                 TextButton(onClick = { onRetry(record) }, contentPadding = PaddingValues(0.dp)) { Text("إعادة المحاولة", color = accent, fontSize = 11.sp) }
                             } else if (complete && !localUri.isNullOrBlank()) {
-                                TextButton(onClick = { preview = localUri }, contentPadding = PaddingValues(0.dp)) { Text("عرض الصورة", color = accent, fontSize = 11.sp) }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { preview = localUri }, contentPadding = PaddingValues(0.dp)) { Text("عرض", color = accent, fontSize = 11.sp) }
+                                    TextButton(onClick = { targetRecord = record }, contentPadding = PaddingValues(0.dp)) { Text("تعيين خلفية", color = accent, fontSize = 11.sp) }
+                                }
                             }
                         }
                         IconButton(onClick = { onRemove(record) }) { Icon(Icons.Rounded.DeleteOutline, "حذف", tint = secondary) }
@@ -875,6 +897,20 @@ private fun DownloadsScreen(
                 }
             }
         }
+    }
+    targetRecord?.let { record ->
+        AlertDialog(onDismissRequest = { targetRecord = null }, title = { Text("تعيين الخلفية") },
+            text = { Column {
+                Text(record.title, fontWeight = FontWeight.SemiBold)
+                listOf(WallpaperManager.FLAG_SYSTEM to "الشاشة الرئيسية", WallpaperManager.FLAG_LOCK to "شاشة القفل", (WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK) to "الشاشتان معاً").forEach { (flag, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = targetFlag == flag, onClick = { targetFlag = flag })
+                        Text(label, modifier = Modifier.clickable { targetFlag = flag })
+                    }
+                }
+            } },
+            confirmButton = { TextButton(onClick = { onApply(record, targetFlag); targetRecord = null }) { Text("تطبيق") } },
+            dismissButton = { TextButton(onClick = { targetRecord = null }) { Text("إلغاء") } })
     }
     preview?.let { uri ->
         Dialog(onDismissRequest = { preview = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1119,6 +1155,23 @@ private fun WallpaperViewer(
     var showApplyTarget by remember { mutableStateOf(false) }
     var wallpaperTarget by remember { mutableIntStateOf(WallpaperManager.FLAG_SYSTEM) }
     var quality by remember { mutableStateOf("1080p") }
+    var remoteBytes by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(current.originalUrl, current.imageUrl, quality) {
+        remoteBytes = -1L
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val probeUrl = if (quality == "720p") current.imageUrl else current.originalUrl
+                val connection = (java.net.URL(probeUrl).openConnection() as? java.net.HttpURLConnection) ?: return@withContext
+                connection.requestMethod = "HEAD"
+                connection.connectTimeout = 7000
+                connection.readTimeout = 7000
+                connection.setRequestProperty("User-Agent", "MIRA-Wallpapers/1.2 (Android; image info)")
+                connection.connect()
+                remoteBytes = connection.contentLengthLong
+                connection.disconnect()
+            } catch (_: Exception) { remoteBytes = -1L }
+        }
+    }
     var days by remember { mutableIntStateOf(1) }
     var rotation by remember { mutableFloatStateOf(0f) }
     var brightness by remember { mutableFloatStateOf(1f) }
@@ -1280,6 +1333,9 @@ private fun WallpaperViewer(
     )
     if (showQuality) AlertDialog(onDismissRequest = { showQuality = false }, title = { Text("جودة التنزيل") },
         text = { Column {
+            Text("الأبعاد الأصلية: ${if (current.width > 0 && current.height > 0) "${current.width} × ${current.height} px" else "غير متاحة من المصدر"}", fontSize = 12.sp)
+            Text("حجم التنزيل المتوقع: ${if (remoteBytes > 0) formatDownloadBytes(remoteBytes) else "غير متاح حالياً"}", fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
             listOf("720p" to "عادية • حجم أقل", "1080p" to "عالية • موصى بها", "original" to "الأصلية • أعلى دقة متاحة").forEach { (key, label) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(selected = quality == key, onClick = { quality = key })
