@@ -910,7 +910,27 @@ private fun DiscoverScreen(
 ) {
     val discoverViewModel: DiscoverViewModel = viewModel()
     val discoverState by discoverViewModel.state.collectAsStateWithLifecycle()
-    val images = discoverState.items
+    var orientationFilter by rememberSaveable { mutableStateOf("الكل") }
+    var resolutionFilter by rememberSaveable { mutableStateOf("الكل") }
+    val images = remember(discoverState.items, orientationFilter, resolutionFilter) {
+        discoverState.items.filter { item ->
+            val knownSize = item.width > 0 && item.height > 0
+            val orientationMatches = when (orientationFilter) {
+                "عمودي" -> !knownSize || item.height > item.width
+                "أفقي" -> !knownSize || item.width > item.height
+                "مربع" -> !knownSize || kotlin.math.abs(item.width - item.height).toFloat() / maxOf(item.width, item.height) < .08f
+                else -> true
+            }
+            val longestSide = maxOf(item.width, item.height)
+            val minimumSide = when (resolutionFilter) {
+                "HD+" -> 1280
+                "Full HD+" -> 1920
+                "4K+" -> 3840
+                else -> 0
+            }
+            orientationMatches && (!knownSize || longestSide >= minimumSide)
+        }
+    }
     val loading = discoverState.loading
     var selectedIndex by remember { mutableIntStateOf(-1) }
     var menuItem by remember { mutableStateOf<WallpaperItem?>(null) }
@@ -948,11 +968,29 @@ private fun DiscoverScreen(
             }
         }
         item {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)) {
+                Text("اتجاه الصورة", color = secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("الكل", "عمودي", "أفقي", "مربع").forEach { option ->
+                        FilterChip(selected = orientationFilter == option, onClick = { orientationFilter = option },
+                            label = { Text(option, fontSize = 10.sp) })
+                    }
+                }
+                Text("الدقة", color = secondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("الكل", "HD+", "Full HD+", "4K+").forEach { option ->
+                        FilterChip(selected = resolutionFilter == option, onClick = { resolutionFilter = option },
+                            label = { Text(option, fontSize = 10.sp) })
+                    }
+                }
+            }
+        }
+        item {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("الصور المتاحة", color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                     Spacer(Modifier.weight(1f))
-                    Text(if (loading) "جارٍ البحث..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
+                    Text(if (loading) "جارٍ البحث..." else "${images.size} من ${discoverState.items.size} صورة", color = secondary, fontSize = 11.sp)
                 }
                 if (discoverState.failures.isNotEmpty()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1017,6 +1055,26 @@ private fun DiscoverScreen(
                         }
                     }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        if (discoverState.hasMore || discoverState.loadingMore) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                    OutlinedButton(
+                        onClick = { discoverViewModel.loadMore(search, source) },
+                        enabled = !discoverState.loadingMore
+                    ) {
+                        if (discoverState.loadingMore) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("جارٍ تحميل المزيد...")
+                        } else {
+                            Icon(Icons.Rounded.ExpandMore, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("تحميل المزيد من الصور")
+                        }
+                    }
                 }
             }
         }
