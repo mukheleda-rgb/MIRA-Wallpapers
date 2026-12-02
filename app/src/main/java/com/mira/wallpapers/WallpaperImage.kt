@@ -40,16 +40,24 @@ internal fun MiraWallpaperImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     darkSurface: Color = MaterialTheme.colorScheme.surface,
-    colorFilter: ColorFilter? = null
+    colorFilter: ColorFilter? = null,
+    fallbackUrl: String? = null
 ) {
     val context = LocalContext.current
     var retry by remember(url) { mutableIntStateOf(0) }
-    val request = remember(url, retry) {
+    var usingFallback by remember(url) { androidx.compose.runtime.mutableStateOf(false) }
+    val activeUrl = if (usingFallback && !fallbackUrl.isNullOrBlank()) fallbackUrl else url
+    val request = remember(activeUrl, retry) {
+        val uri = android.net.Uri.parse(activeUrl)
+        val referer = if (!uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else "https://www.google.com/"
         ImageRequest.Builder(context)
-            .data(url)
-            .memoryCacheKey("mira-wallpaper:$url:" + if (contentScale == ContentScale.Fit) "full" else "thumb")
+            .data(activeUrl)
+            .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/125.0 Mobile Safari/537.36")
+            .addHeader("Referer", referer)
+            .addHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+            .memoryCacheKey("mira-wallpaper:$activeUrl:" + if (contentScale == ContentScale.Fit) "full" else "thumb")
             .apply { if (contentScale == ContentScale.Fit) placeholderMemoryCacheKey("mira-wallpaper:$url:thumb") }
-            .diskCacheKey("mira-wallpaper:$url")
+            .diskCacheKey("mira-wallpaper:$activeUrl")
             .crossfade(true)
             .build()
     }
@@ -61,7 +69,13 @@ internal fun MiraWallpaperImage(
         contentScale = contentScale,
         colorFilter = colorFilter
     ) {
-        when (painter.state) {
+        val imageState = painter.state
+        androidx.compose.runtime.LaunchedEffect(imageState) {
+            if (imageState is coil.compose.AsyncImagePainter.State.Error &&
+                !usingFallback && !fallbackUrl.isNullOrBlank() && fallbackUrl != url
+            ) usingFallback = true
+        }
+        when (imageState) {
             is coil.compose.AsyncImagePainter.State.Loading -> {
                 Box(Modifier.fillMaxSize().background(darkSurface.copy(alpha = .18f)), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -76,9 +90,9 @@ internal fun MiraWallpaperImage(
                 ) {
                     Icon(Icons.Rounded.BrokenImage, null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = .65f))
                     Text("تعذر تحميل الصورة", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelSmall)
-                    TextButton(onClick = { retry++ }) {
+                    TextButton(onClick = { retry++; usingFallback = false }) {
                         Icon(Icons.Rounded.Refresh, null)
-                        Text("إعادة")
+                        Text("إعادة المحاولة")
                     }
                 }
             }
