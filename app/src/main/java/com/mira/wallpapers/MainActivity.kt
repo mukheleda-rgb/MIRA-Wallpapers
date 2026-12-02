@@ -29,7 +29,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalTextStyle
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Brush
