@@ -22,6 +22,7 @@ import android.widget.Toast
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -61,6 +62,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,10 +84,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent { MiraApp(this) }
     }
 }
@@ -155,25 +164,52 @@ private fun MiraBrandHeader(accent: Color, accent2: Color, text: Color) {
     }
 }
 
-private data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "")
+internal data class WallpaperItem(val id: String, val title: String, val imageUrl: String, val source: String, val originalUrl: String = imageUrl, val attribution: String = "", val licenseUrl: String = "", val viewUrl: String = imageUrl)
 
 private data class DownloadRecord(val id: Long, val title: String, val url: String, val quality: String, val source: String)
 
-private object WallpaperRepository {
-    suspend fun search(query: String, source: String): List<WallpaperItem> =
+internal data class SearchOutcome(val items: List<WallpaperItem>, val failures: Map<String, String>)
+
+private fun org.json.JSONObject.safeString(key: String): String =
+    if (isNull(key)) "" else optString(key).takeUnless { it == "null" }.orEmpty()
+
+private fun secureImageUrl(value: String): String =
+    if (value.startsWith("http://", ignoreCase = true)) "https://" + value.removePrefix("http://") else value
+
+internal object WallpaperRepository {
+    suspend fun search(query: String, source: String): List<WallpaperItem> = searchDetailed(query, source).items
+
+    suspend fun searchDetailed(query: String, source: String): SearchOutcome =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val term = query.trim().ifBlank { "nature" }
-            // Keep providers isolated: one unavailable API must not hide the other provider's results.
+            val englishTerm = when (term.lowercase()) {
+                "طبيعة" -> "nature"; "فضاء" -> "space"; "سيارات" -> "cars"; "بحر" -> "ocean";
+                "عمارة" -> "architecture"; "حيوانات" -> "wildlife"; "غروب" -> "sunset";
+                "جبال" -> "mountains"; "زهور" -> "flowers"; "مدينة" -> "city"; else -> term
+            }
             val providers = listOf(
                 "Wikimedia" to { searchCommons(term) },
-                "NASA" to { searchNasa(term) },
-                "Openverse" to { searchOpenverse(term) },
-                "Art Institute" to { searchArtInstitute(term) },
-                "The Met" to { searchMet(term) }
+                "NASA" to { searchNasa(englishTerm) },
+                "Openverse" to { searchOpenverse(englishTerm) },
+                "Art Institute" to { searchArtInstitute(englishTerm) },
+                "The Met" to { searchMet(englishTerm) }
             )
             val selected = if (source == "الكل") providers else providers.filter { it.first == source }
-            selected.flatMap { (_, searcher) -> runCatching { searcher() }.getOrDefault(emptyList()) }
+            val responses = coroutineScope {
+                selected.map { (name, searcher) ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        try { name to Result.success(searcher()) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (error: Exception) { name to Result.failure<List<WallpaperItem>>(error) }
+                    }
+                }.awaitAll()
+            }
+            val items = responses.flatMap { it.second.getOrElse { emptyList() } }
                 .distinctBy { it.source + ":" + it.id }
+            val failures = responses.mapNotNull { (provider, result) ->
+                result.exceptionOrNull()?.let { provider to (it.message ?: "تعذر الاتصال بالمصدر") }
+            }.toMap()
+            SearchOutcome(items, failures)
         }
 
     private fun request(url: String): org.json.JSONObject {
@@ -219,13 +255,17 @@ private object WallpaperRepository {
         val results = json.optJSONArray("results") ?: return emptyList()
         return (0 until results.length()).mapNotNull { i ->
             val item = results.optJSONObject(i) ?: return@mapNotNull null
-            val image = item.optString("thumbnail").ifBlank { item.optString("url") }
+            val image = secureImageUrl(item.safeString("thumbnail").ifBlank { item.safeString("url") })
             if (!image.startsWith("https://")) return@mapNotNull null
+            val original = secureImageUrl(item.safeString("url").ifBlank { image })
             WallpaperItem(
-                item.optString("id", i.toString()), item.optString("title").ifBlank { "Openverse image" },
-                image, "Openverse", item.optString("url").ifBlank { image },
-                item.optString("attribution").ifBlank { item.optString("creator") + " • " + item.optString("license") },
-                item.optString("license_url")
+                item.safeString("id").ifBlank { i.toString() },
+                item.safeString("title").ifBlank { "Openverse image" },
+                image, "Openverse", original,
+                item.safeString("attribution").ifBlank {
+                    listOf(item.safeString("creator"), item.safeString("license")).filter { it.isNotBlank() }.joinToString(" • ")
+                },
+                item.safeString("license_url"), item.safeString("foreign_landing_url").ifBlank { original }
             )
         }
     }
@@ -239,7 +279,7 @@ private object WallpaperRepository {
             val item = results.optJSONObject(i) ?: return@mapNotNull null
             val imageId = item.optString("image_id")
             if (imageId.isBlank() || !item.optBoolean("is_public_domain", false)) return@mapNotNull null
-            val image = "https://www.artic.edu/iiif/2/$imageId/full/1200,/0/default.jpg"
+            val image = "https://www.artic.edu/iiif/2/$imageId/full/843,/0/default.jpg"
             WallpaperItem(item.optString("id"), item.optString("title", "Artwork"), image, "Art Institute", image,
                 item.optString("artist_title").ifBlank { "Public domain • Art Institute of Chicago" },
                 "https://creativecommons.org/publicdomain/zero/1.0/")
@@ -508,11 +548,11 @@ private fun MiraApp(activity: MainActivity) {
     val prefs = remember { activity.getSharedPreferences("mira_wallpapers", Context.MODE_PRIVATE) }
     var themeIndex by remember { mutableIntStateOf(prefs.getInt("theme_index", 0).coerceIn(0, miraThemes.lastIndex)) }
     var appearance by remember { mutableStateOf(prefs.getString("appearance", "system") ?: "system") }
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabHistory = remember { mutableStateListOf<Int>() }
     var showExitDialog by remember { mutableStateOf(false) }
-    var search by remember { mutableStateOf("") }
-    var source by remember { mutableStateOf("الكل") }
+    var search by rememberSaveable { mutableStateOf("") }
+    var source by rememberSaveable { mutableStateOf("الكل") }
     var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
     var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
     var cardAlpha by remember { mutableFloatStateOf(prefs.getFloat("card_alpha", .88f)) }
@@ -537,7 +577,13 @@ private fun MiraApp(activity: MainActivity) {
             val array = org.json.JSONArray(prefs.getString("favorites_json", "[]"))
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
-                add(WallpaperItem(item.optString("id"), item.optString("title"), item.optString("url"), item.optString("source")))
+                add(WallpaperItem(
+                    id = item.safeString("id"), title = item.safeString("title"),
+                    imageUrl = item.safeString("url"), source = item.safeString("source"),
+                    originalUrl = item.safeString("original").ifBlank { item.safeString("url") },
+                    attribution = item.safeString("attribution"), licenseUrl = item.safeString("license"),
+                    viewUrl = item.safeString("view").ifBlank { item.safeString("url") }
+                ))
             }
         } catch (_: Exception) { }
     } }
@@ -571,7 +617,10 @@ private fun MiraApp(activity: MainActivity) {
     LaunchedEffect(favoriteItems.toList()) {
         val array = org.json.JSONArray()
         favoriteItems.forEach { item ->
-            array.put(org.json.JSONObject().put("id", item.id).put("title", item.title).put("url", item.imageUrl).put("source", item.source))
+            array.put(org.json.JSONObject()
+                .put("id", item.id).put("title", item.title).put("url", item.imageUrl)
+                .put("source", item.source).put("original", item.originalUrl)
+                .put("attribution", item.attribution).put("license", item.licenseUrl).put("view", item.viewUrl))
         }
         prefs.edit().putString("favorites_json", array.toString()).apply()
     }
@@ -582,9 +631,10 @@ private fun MiraApp(activity: MainActivity) {
     val downloadImage: (WallpaperItem, String) -> Unit = { item, quality ->
         try {
             val url = if (quality == "720p") item.imageUrl else item.originalUrl
-            val safeName = item.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60).ifBlank { "MIRA_Wallpaper" }
+            val safeName = item.title.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").trim('_').take(60).ifBlank { "MIRA_Wallpaper" }
             val request = android.app.DownloadManager.Request(android.net.Uri.parse(url))
                 .setTitle("${item.title} • $quality").setDescription("MIRA Wallpapers")
+                .addRequestHeader("User-Agent", "MIRA-Wallpapers/1.2 (Android; image download)")
                 .setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 .setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_PICTURES, "MIRA Wallpapers/$safeName-$quality.jpg")
             val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
@@ -810,17 +860,14 @@ private fun DiscoverScreen(
     favoriteKeys: Set<String>, onFavorite: (WallpaperItem) -> Unit, onDownload: (WallpaperItem, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var images by remember { mutableStateOf<List<WallpaperItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
+    val discoverViewModel: DiscoverViewModel = viewModel()
+    val discoverState by discoverViewModel.state.collectAsStateWithLifecycle()
+    val images = discoverState.items
+    val loading = discoverState.loading
     var selectedIndex by remember { mutableIntStateOf(-1) }
     var menuItem by remember { mutableStateOf<WallpaperItem?>(null) }
     var infoItem by remember { mutableStateOf<WallpaperItem?>(null) }
-    LaunchedEffect(search, source) {
-        loading = true
-        delay(350)
-        images = WallpaperRepository.search(search.ifBlank { "nature" }, source)
-        loading = false
-    }
+    LaunchedEffect(search, source) { discoverViewModel.load(search, source) }
     LazyColumn(
         modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 8.dp, bottom = 18.dp),
@@ -858,6 +905,12 @@ private fun DiscoverScreen(
                     Spacer(Modifier.weight(1f))
                     Text(if (loading) "جارٍ البحث..." else "${images.size} صورة", color = secondary, fontSize = 11.sp)
                 }
+                if (discoverState.failures.isNotEmpty()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("تعذر تحميل: " + discoverState.failures.keys.joinToString("، "), color = MaterialTheme.colorScheme.error, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { discoverViewModel.load(search, source, force = true) }) { Text("إعادة المحاولة") }
+                    }
+                }
                 Spacer(Modifier.height(10.dp))
             }
         }
@@ -878,8 +931,8 @@ private fun DiscoverScreen(
                                     },
                                     onLongClick = { menuItem = item }
                                 )) {
-                                AsyncImage(model = item.imageUrl, contentDescription = item.title,
-                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop)
+                                MiraWallpaperImage(url = item.imageUrl, description = item.title,
+                                    modifier = Modifier.fillMaxWidth().height(205.dp), contentScale = ContentScale.Crop, darkSurface = surface)
                                 Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(9.dp))
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(item.source, color = secondary, fontSize = 9.sp, modifier = Modifier.weight(1f))
@@ -961,7 +1014,7 @@ private fun WallpaperViewer(
     var rotation by remember { mutableFloatStateOf(0f) }
     var brightness by remember { mutableFloatStateOf(1f) }
     val current = images[pager.currentPage]
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
             color = Color(0xFF05070D)
@@ -974,7 +1027,7 @@ private fun WallpaperViewer(
                 }
                 HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
                     val pageOffset = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                    AsyncImage(model = images[page].imageUrl, contentDescription = images[page].title,
+                    MiraWallpaperImage(url = images[page].imageUrl, description = images[page].title,
                         modifier = Modifier.fillMaxSize().graphicsLayer {
                             val distance = kotlin.math.abs(pageOffset).coerceIn(0f, 1f)
                             alpha = 1f - distance * .28f
@@ -986,7 +1039,8 @@ private fun WallpaperViewer(
                         contentScale = ContentScale.Fit,
                         colorFilter = if (showEditor && page == pager.currentPage) androidx.compose.ui.graphics.ColorFilter.colorMatrix(
                             androidx.compose.ui.graphics.ColorMatrix().apply { setToScale(brightness, brightness, brightness, 1f) }
-                        ) else null)
+                        ) else null,
+                        darkSurface = Color(0xFF111722))
                 }
                 Text("${current.source} • اسحب يميناً ويساراً لتقليب الصور", color = Color.LightGray, fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().padding(top = 5.dp), textAlign = TextAlign.Center)
@@ -1136,7 +1190,7 @@ private fun FavoritesScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(items, key = { it.id + it.source }) { item ->
                     Column(Modifier.clip(RoundedCornerShape(18.dp)).background(surface.copy(alpha = LocalCardAlpha.current))) {
-                        AsyncImage(model = item.imageUrl, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop)
+                        MiraWallpaperImage(url = item.imageUrl, description = item.title, modifier = Modifier.fillMaxWidth().height(190.dp), contentScale = ContentScale.Crop, darkSurface = surface)
                         Text(item.title, color = text, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(8.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                             TextButton(onClick = { onDownload(item) }) { Icon(Icons.Rounded.Download, null); Text("تنزيل") }
