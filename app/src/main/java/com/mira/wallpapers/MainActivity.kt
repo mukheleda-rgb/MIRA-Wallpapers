@@ -3,6 +3,7 @@ package com.mira.wallpapers
 import android.app.WallpaperManager
 import android.content.Context
 import android.content.ContentValues
+import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -32,6 +33,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.RadioButton
 import androidx.work.Constraints
 import androidx.work.NetworkType
@@ -279,6 +281,147 @@ private object WallpaperRepository {
     }
 }
 
+private suspend fun generateAndSaveAiWallpaper(context: Context, prompt: String, model: String, width: Int, height: Int, apiKey: String): Uri =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        require(apiKey.isNotBlank()) { "أدخل مفتاح Pollinations أولاً" }
+        val p = java.net.URLEncoder.encode(prompt, "UTF-8")
+        val m = java.net.URLEncoder.encode(model, "UTF-8")
+        val url = java.net.URL("https://gen.pollinations.ai/image/" + p + "?model=" + m + "&width=" + width + "&height=" + height)
+        val connection = (url.openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 30000; readTimeout = 180000
+            setRequestProperty("Authorization", "Bearer " + apiKey)
+            setRequestProperty("Accept", "image/*")
+            setRequestProperty("User-Agent", "MIRA-Wallpapers/1.0 Android")
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }?.take(180).orEmpty()
+                throw java.io.IOException(when (code) {
+                    401 -> "مفتاح API غير صحيح أو غير مصرح به (401)"
+                    402 -> "رصيد الحساب أو ميزانيته غير كافية (402)"
+                    429 -> "طلبات كثيرة؛ حاول لاحقاً (429)"
+                    else -> "فشل التوليد: HTTP " + code + " " + detail
+                })
+            }
+            val bytes = connection.inputStream.use { it.readBytes() }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                ?: throw java.io.IOException("الخدمة لم تُرجع صورة صالحة")
+            bitmap.recycle()
+            val filename = "MIRA_AI_" + System.currentTimeMillis() + ".jpg"
+            if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MIRA Wallpapers/AI")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("تعذر إنشاء ملف الصورة")
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw java.io.IOException("تعذر حفظ الصورة")
+                    val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                    context.contentResolver.update(uri, ready, null, null)
+                    uri
+                } catch (e: Exception) {
+                    context.contentResolver.delete(uri, null, null); throw e
+                }
+            } else {
+                val folder = java.io.File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "MIRA Wallpapers/AI").apply { mkdirs() }
+                val file = java.io.File(folder, filename); file.writeBytes(bytes); Uri.fromFile(file)
+            }
+        } finally { connection.disconnect() }
+    }
+
+@Composable
+private fun AiWallpaperGeneratorScreen(
+    apiKey: String, onApiKeyChange: (String) -> Unit,
+    surface: Color, text: Color, secondary: Color, accent: Color, modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prompt by remember { mutableStateOf("") }
+    var style by remember { mutableStateOf("واقعي سينمائي") }
+    var ratio by remember { mutableStateOf("عمودي 9:16") }
+    var model by remember { mutableStateOf("tongyi-mai/z-image-turbo") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<Uri?>(null) }
+    var error by remember { mutableStateOf("") }
+    var styleMenu by remember { mutableStateOf(false) }
+    var modelMenu by remember { mutableStateOf(false) }
+    val styles = listOf("واقعي سينمائي", "طبيعة", "خيال علمي", "فن رقمي", "ثلاثي الأبعاد", "بسيط وأنيق", "أنمي")
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("أنشئ خلفيتك بالذكاء الاصطناعي", color = text, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Text("اكتب وصف الصورة واختر النمط والأبعاد، وسيتم حفظ النتيجة في صور الهاتف.", color = secondary, fontSize = 12.sp)
+        OutlinedTextField(apiKey, onApiKeyChange, Modifier.fillMaxWidth(), label = { Text("مفتاح Pollinations API") },
+            placeholder = { Text("أدخل مفتاحك sk_...") }, visualTransformation = PasswordVisualTransformation(),
+            singleLine = true, supportingText = { Text("يبقى في ذاكرة التطبيق فقط ولا يُحفظ في المستودع.") })
+        OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("وصف الخلفية") },
+            placeholder = { Text("مثال: سيارة رياضية سوداء تحت المطر في مدينة مستقبلية...") }, minLines = 3, maxLines = 5)
+        Box {
+            OutlinedButton(onClick = { styleMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("النمط: " + style) }
+            DropdownMenu(styleMenu, { styleMenu = false }) {
+                styles.forEach { s -> DropdownMenuItem(text = { Text(s) }, onClick = { style = s; styleMenu = false }) }
+            }
+        }
+        Text("أبعاد الصورة", color = text, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("عمودي 9:16", "مربع 1:1", "أفقي 16:9").forEach { r ->
+                FilterChip(selected = ratio == r, onClick = { ratio = r }, label = { Text(r, fontSize = 10.sp) })
+            }
+        }
+        Box {
+            OutlinedButton(onClick = { modelMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (model.contains("z-image")) "النموذج: Z-Image Turbo (سريع)" else "النموذج: FLUX Schnell")
+            }
+            DropdownMenu(modelMenu, { modelMenu = false }) {
+                DropdownMenuItem(text = { Text("Z-Image Turbo • سريع") }, onClick = { model = "tongyi-mai/z-image-turbo"; modelMenu = false })
+                DropdownMenuItem(text = { Text("FLUX Schnell • إبداعي") }, onClick = { model = "black-forest-labs/flux.1-schnell"; modelMenu = false })
+            }
+        }
+        Button(onClick = {
+            if (prompt.isBlank()) { error = "اكتب وصفاً للصورة أولاً"; return@Button }
+            if (apiKey.isBlank()) { error = "أدخل مفتاح Pollinations API أولاً"; return@Button }
+            busy = true; error = ""; result = null
+            scope.launch {
+                try {
+                    val dimensions = when (ratio) { "مربع 1:1" -> 1024 to 1024; "أفقي 16:9" -> 1536 to 864; else -> 864 to 1536 }
+                    val fullPrompt = prompt.trim() + ", " + style + " style, premium smartphone wallpaper, high detail, no text, no watermark"
+                    result = generateAndSaveAiWallpaper(context, fullPrompt, model, dimensions.first, dimensions.second, apiKey)
+                    Toast.makeText(context, "تم إنشاء الصورة وحفظها في Pictures/MIRA Wallpapers/AI", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) { error = e.message ?: "حدث خطأ أثناء التوليد" }
+                finally { busy = false }
+            }
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            if (busy) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); Text("جارٍ إنشاء الخلفية...") }
+            else { Icon(Icons.Rounded.AutoAwesome, null); Spacer(Modifier.width(8.dp)); Text("إنشاء الخلفية") }
+        }
+        if (busy) Text("قد يستغرق التوليد بعض الوقت حسب النموذج والاتصال.", color = secondary, fontSize = 11.sp)
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        result?.let { uri ->
+            Text("الخلفية الناتجة", color = text, fontWeight = FontWeight.Bold)
+            AsyncImage(uri, "الخلفية المولدة", Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Fit)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    try { context.contentResolver.openInputStream(uri)?.use { WallpaperManager.getInstance(context).setStream(it) }; Toast.makeText(context, "تم تعيين الخلفية", Toast.LENGTH_SHORT).show() }
+                    catch (_: Exception) { Toast.makeText(context, "تعذر تعيين الخلفية", Toast.LENGTH_SHORT).show() }
+                }, modifier = Modifier.weight(1f)) { Icon(Icons.Rounded.Wallpaper, null); Text("تعيين") }
+                OutlinedButton(onClick = {
+                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "image/*"; putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(intent, "مشاركة الخلفية"))
+                }, modifier = Modifier.weight(1f)) { Icon(Icons.Rounded.Share, null); Text("مشاركة") }
+            }
+        }
+        Surface(color = surface.copy(alpha = .75f), shape = RoundedCornerShape(14.dp)) {
+            Text("الخدمة: Pollinations AI. تتطلب إنترنت ومفتاح API. قد تُطبق حدود استخدام أو تكلفة بحسب حسابك والنموذج.", color = secondary, fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+        }
+    }
+}
+
 @Composable
 private fun MiraApp(activity: MainActivity) {
     val prefs = remember { activity.getSharedPreferences("mira_wallpapers", Context.MODE_PRIVATE) }
@@ -288,6 +431,7 @@ private fun MiraApp(activity: MainActivity) {
     val tabHistory = remember { mutableStateListOf<Int>() }
     var showExitDialog by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
+    var imageApiKey by remember { mutableStateOf("") }
     var source by remember { mutableStateOf("الكل") }
     var dim by remember { mutableFloatStateOf(prefs.getFloat("background_dim", .68f)) }
     var blur by remember { mutableFloatStateOf(prefs.getFloat("background_blur", 0f)) }
@@ -386,8 +530,8 @@ private fun MiraApp(activity: MainActivity) {
             containerColor = bg,
             bottomBar = {
                 NavigationBar(containerColor = surface, contentColor = text) {
-                    val tabs = listOf("اكتشف", "التصنيفات", "التنزيلات", "المفضلة", "الإعدادات")
-                    val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.GridView, Icons.Rounded.Download, Icons.Rounded.FavoriteBorder, Icons.Rounded.Settings)
+                    val tabs = listOf("اكتشف", "التصنيفات", "التنزيلات", "المفضلة", "المولّد", "الإعدادات")
+                    val icons = listOf(Icons.Rounded.Explore, Icons.Rounded.GridView, Icons.Rounded.Download, Icons.Rounded.FavoriteBorder, Icons.Rounded.AutoAwesome, Icons.Rounded.Settings)
                     tabs.forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = selectedTab == index,
@@ -433,6 +577,7 @@ private fun MiraApp(activity: MainActivity) {
                                 },
                                 surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             3 -> FavoritesScreen(favoriteItems, toggleFavorite, { item -> downloadImage(item, "original") }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
+                            4 -> AiWallpaperGeneratorScreen(imageApiKey, { imageApiKey = it }, surface, text, secondaryText, accent, Modifier.weight(1f).fillMaxWidth())
                             else -> SettingsScreen(themeIndex, { themeIndex = it }, appearance, { appearance = it },
                                 dim, { dim = it }, blur, { blur = it }, cardAlpha, { cardAlpha = it },
                                 fontChoice, { fontChoice = it }, backgroundTab, { backgroundTab = it },
