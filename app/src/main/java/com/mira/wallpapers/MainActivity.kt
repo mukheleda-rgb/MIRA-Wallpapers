@@ -92,6 +92,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -265,7 +266,7 @@ internal object WallpaperRepository {
 
     private fun searchCommons(query: String, page: Int): List<WallpaperItem> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&gsroffset=${page * 50}&prop=imageinfo&iiprop=url%7Csize&iiurlwidth=1000"
+        val url = "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=1&generator=search&gsrsearch=$encoded%20filetype%3Abitmap&gsrnamespace=6&gsrlimit=50&gsroffset=${page * 50}&prop=imageinfo&iiprop=url%7Csize%7Cextmetadata&iiextmetadatafilter=Artist%7CCredit%7CLicenseShortName%7CLicenseUrl&iiurlwidth=1000"
         val pages = request(url).optJSONObject("query")?.optJSONObject("pages") ?: return emptyList()
         val result = mutableListOf<WallpaperItem>()
         val keys = pages.keys()
@@ -275,8 +276,22 @@ internal object WallpaperRepository {
             val image = info.optString("thumburl").ifBlank { info.optString("url") }
             val original = info.optString("url").ifBlank { image }
             if (image.startsWith("https://")) {
-                result += WallpaperItem(page.optString("pageid"), page.optString("title").substringAfter("File:"), image, "Wikimedia Commons", original,
-                    width = info.optInt("width", 0), height = info.optInt("height", 0))
+                val metadata = info.optJSONObject("extmetadata")
+                fun meta(key: String): String = metadata?.optJSONObject(key)?.safeString("value").orEmpty()
+                fun plainText(key: String): String =
+                    android.text.Html.fromHtml(meta(key), android.text.Html.FROM_HTML_MODE_LEGACY)
+                        .toString().trim()
+                val attribution = listOf(plainText("Artist"), plainText("Credit"), plainText("LicenseShortName"))
+                    .filter { it.isNotBlank() }.distinct().joinToString(" • ")
+                val descriptionUrl = secureImageUrl(info.safeString("descriptionurl"))
+                result += WallpaperItem(
+                    page.optString("pageid"), page.optString("title").substringAfter("File:"),
+                    image, "Wikimedia Commons", original,
+                    attribution = attribution.ifBlank { "Wikimedia Commons" },
+                    licenseUrl = secureImageUrl(meta("LicenseUrl")),
+                    viewUrl = descriptionUrl.ifBlank { original },
+                    width = info.optInt("width", 0), height = info.optInt("height", 0)
+                )
             }
         }
         return result
@@ -1714,21 +1729,49 @@ class WallpaperScheduleWorker(context: Context, params: WorkerParameters) : Coro
         val prefs = applicationContext.getSharedPreferences("mira_wallpapers", Context.MODE_PRIVATE)
         val fallback = inputData.getString("fallback_url").orEmpty()
         val favorites = try { org.json.JSONArray(prefs.getString("favorites_json", "[]")) } catch (_: Exception) { org.json.JSONArray() }
-        val url = if (favorites.length() > 0) {
-            val index = prefs.getInt("schedule_favorite_index", 0).mod(favorites.length())
-            val favorite = favorites.optJSONObject(index)
-            prefs.edit().putInt("schedule_favorite_index", (index + 1) % favorites.length()).apply()
-            favorite?.safeString("original")?.ifBlank { favorite.safeString("url") }.orEmpty().ifBlank { fallback }
-        } else fallback
-        if (url.isBlank()) return Result.failure()
+        val index = ScheduleSelection.favoriteIndex(prefs.getInt("schedule_favorite_index", 0), favorites.length())
+        val favorite = index?.let { favorites.optJSONObject(it) }
+        val candidates = ScheduleSelection.candidateUrls(
+            favorite?.safeString("original").orEmpty(),
+            favorite?.safeString("url").orEmpty(),
+            fallback
+        )
+        if (candidates.isEmpty()) return Result.failure()
         return try {
-            val bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                decodeWallpaperBitmap(url)
-            } ?: return Result.retry()
-            WallpaperManager.getInstance(applicationContext).setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM)
-            bitmap.recycle()
-            Result.success()
-        } catch (_: Exception) { Result.retry() }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                var applied = false
+                for (url in candidates) {
+                    ensureActive()
+                    var bitmap: Bitmap? = null
+                    try {
+                        bitmap = decodeWallpaperBitmap(url) ?: continue
+                        ensureActive()
+                        WallpaperManager.getInstance(applicationContext).setBitmap(
+                            bitmap, null, true, WallpaperManager.FLAG_SYSTEM
+                        )
+                        applied = true
+                        break
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        android.util.Log.w("WallpaperSchedule", "Wallpaper application failed", error)
+                    } finally {
+                        bitmap?.recycle()
+                    }
+                }
+                if (!applied) return@withContext Result.retry()
+                // Only move on after the image has actually been applied.
+                ScheduleSelection.nextIndex(index, favorites.length())?.let {
+                    prefs.edit().putInt("schedule_favorite_index", it).apply()
+                }
+                Result.success()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("WallpaperSchedule", "Scheduled work failed", error)
+            Result.retry()
+        }
     }
 }
 
